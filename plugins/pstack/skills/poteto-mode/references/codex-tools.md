@@ -161,7 +161,7 @@ Some triggers name skills that ship with Claude Code, not pstack. They do not ex
 
 `skills/poteto-mode/scripts/` ships the `watch-pr` PR watcher, `worktree-audit.sh`, and `runner/pstack-runner`. They are plain bun and bash, so they run the same on Codex, Grok and OpenCode; invoke them through `shell`. The external runner additionally needs the assigned `claude`, `codex`, `grok`, or `opencode` executable already authenticated. It rejects a Codex provider when Codex is the parent because that lane belongs on native `spawn_agent`. It rejects a Claude provider when Claude Code is the parent for the same reason. A Grok parent runs every explicit Grok descriptor through the runner; an OpenCode parent runs every explicit OpenCode descriptor through it. The other scripts need `bun`, `gh` (or Origin's `origin` CLI where the playbook resolves it), and (for `worktree-audit.sh`) `jq` and `rg`. `worktree-audit.sh` reads Claude Code transcripts under `~/.claude/projects/`; point it at your runtime's transcript directory instead when you run it elsewhere.
 
-GitHub CLI (`gh`) runs through `shell` on Codex, Grok and OpenCode. The PR, issue and commit playbooks are shared, so an OpenCode session gets the same GitHub surface as Codex. pstack has no Slack integration; `.agents/triage-backlog.md` records GitHub Issues as this repository's tracker.
+GitHub CLI (`gh`) runs through `shell` on Codex, Grok and OpenCode. The PR, issue and commit playbooks are shared, so an OpenCode session gets the same GitHub surface as Codex. pstack never invokes Bugbot; it only triages comments that already exist, and setup never calls it. pstack has no Slack integration; `.agents/triage-backlog.md` records GitHub Issues as this repository's tracker.
 
 ## Instructions file
 

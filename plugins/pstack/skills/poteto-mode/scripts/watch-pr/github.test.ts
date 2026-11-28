@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -293,6 +293,41 @@ it("annotates Bugbot threads with distinct review-pass counts", () => {
   expect(threads).toHaveLength(2);
   expect(threads.map((thread) => thread.isBugbot)).toEqual([true, true]);
   expect(threads.map((thread) => thread.bugbotReviewPasses)).toEqual([3, 3]);
+});
+
+it("treats a PR with no Bugbot comments as zero Bugbot passes", async () => {
+  const reader = fakeReader({
+    threadPages: [{
+      threads: [{
+        id: "human",
+        firstComment: {
+          authorLogin: "reviewer",
+          body: "please fix",
+          path: "a.ts",
+          line: 1,
+          createdAt: "now",
+        },
+        resolved: false,
+      }],
+      endCursor: null,
+    }],
+  });
+  const threads = await resolveReviewThreads(reader, context);
+  expect(threads).toHaveLength(1);
+  expect(threads[0]!.isBugbot).toBe(false);
+  expect(threads[0]!.bugbotReviewPasses).toBe(0);
+});
+
+it("never invokes Bugbot from plugin code, setup, or playbooks", () => {
+  const root = join(import.meta.dir, "../../..");
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isDirectory()) return entry.name === "node_modules" ? [] : walk(join(dir, entry.name));
+    return /\.(?:md|ts|sh|mjs)$/.test(entry.name) && !entry.name.endsWith(".test.ts") ? [join(dir, entry.name)] : [];
+  });
+  const invocation = /\b(?:npx|bunx|cursor)\s+bugbot\b|\bbugbot\s+(?:run|review)\b|\b(?:Bun\.spawn|spawn|spawnSync|exec|execFile)\s*\([^\n]*bugbot/i;
+  const hits = walk(root).flatMap((path) => readFileSync(path, "utf8").split("\n").flatMap((line, at) =>
+    invocation.test(line) ? [`${path.slice(root.length + 1)}:${at + 1}: ${line.trim()}`] : []));
+  expect(hits).toEqual([]);
 });
 
 describe("review thread pagination", () => {

@@ -15,6 +15,8 @@ Open Pstack 1.22.0 keeps the Cursor pstack 0.15.36 sync. Default roles and panel
 
 **Docs and setup.** `codex-tools.md` gains an OpenCode column, an OpenCode config home (`OPENCODE_CONFIG_DIR`, then `XDG_CONFIG_HOME/opencode`, then `$HOME/.config/opencode`), a transcript fallback, reflect copy paths, and a Waits on OpenCode section. `provider-dispatch.md` gains the OpenCode parent route, T3 runtime sentence, native lane, external lane, and read-only/writer mapping. `setup-pstack` writes the OpenCode sheet and probes native and external lanes through the same steps. Skill bodies that named Claude-only transcript, `loop`, MCP, driver, or project-skill paths now name the OpenCode path or tool beside them. The README, `docs/reference.md`, `AGENTS.md`, `UPSTREAM.md` and `NOTICE.md` name OpenCode.
 
+**Bugbot is detection-only.** pstack never launches, requests, or waits for Bugbot, and setup never calls it. `watch-pr` only annotates Bugbot comments that already exist, and a PR with no Bugbot comments is zero Bugbot passes. A regression test fails if plugin code, setup, or a playbook names a Bugbot command.
+
 **Not applied.** No Cursor content changes in this release. The Slack and GitHub triage surfaces this repository uses are unchanged; `.agents/triage-backlog.md` records GitHub Issues as the tracker, and pstack has no Slack integration to port.
 
 ## 1.21.0 adds Grok as a parent harness
