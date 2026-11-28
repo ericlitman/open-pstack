@@ -105,23 +105,23 @@ Grok is a parent harness. It shares the same `skills/` tree and reads `plugins/p
 
 ## Running on OpenCode
 
-OpenCode is a parent harness. The same `skills/` tree ships as the `@open-pstack/pstack` package at `plugins/pstack/`, whose `exports` point at `opencode/index.ts`. The plugin registers every skill, both model-free subagents, two commands, and the model sheet into OpenCode's own domains.
+OpenCode is a parent harness. The same `skills/` tree ships as the `@open-pstack/pstack` package at `plugins/pstack/`, whose `main` and `exports` point at `opencode/index.ts`. One default export serves both OpenCode lines: `2.x` calls `setup` and registers through the skill, agent, command and session domains; `1.x` calls `server`, requires the `id`, and receives v1 hooks. The v2 client module is imported inside `setup` only, so 1.x loads the package with no dependency install.
 
-- **Install.** Add the package to OpenCode's `plugins` array. For a local checkout:
+- **Install.** On 2.x, add the package to the `plugins` array, or run `opencode plugin add 'github:<owner>/open-pstack#main::path:plugins/pstack'`. On this fork, use `github:Rawknee-69/opencode-pstack#main`. `opencode plugin add` installs npm modules only, so 1.x instead points the singular `plugin` array at the package directory in `~/.config/opencode/opencode.json`:
 
   ```jsonc
   {
     "$schema": "https://opencode.ai/config.json",
-    "plugins": ["/absolute/path/to/open-pstack/plugins/pstack"]
+    "plugin": ["/absolute/path/to/open-pstack/plugins/pstack"]
   }
   ```
 
-  For a fork on GitHub, `opencode plugin add 'github:<owner>/open-pstack#main::path:plugins/pstack'` installs the same package. On this fork, use `github:Rawknee-69/opencode-pstack#main`. The README's [OpenCode install prompt](../README.md#install-with-a-prompt) is the paste-able version. Start a new session after the first install so OpenCode reloads its registries.
+  The README's [OpenCode install prompt](../README.md#install-with-a-prompt) is the paste-able version. Start a new session after the first install so OpenCode reloads its registries. `opencode plugin list` on 2.x reports the global config only, so a project-level install and `No plugins found` both mean the command read a different config home than the install.
 
-- **Skills.** The plugin reads each `skills/<id>/SKILL.md`, registers the ID and description, and preserves the body and base directory. `disable-model-invocation: true` and `user-invocable: false` both become `opencode/autoinvoke: false`, so typed-only skills and principle leaves stay registered but out of the advertised list. Load a skill by ID with the `skill` tool, or mention `@<id>`.
-- **Agents.** The plugin registers `poteto-agent` and `comment-sicko` as `mode: subagent` with no model, so a native lane inherits the parent session's model. `comment-sicko` denies the `edit` action. The plugin does not register the `pstack-<family>-<effort>` Claude lane agents.
-- **Commands.** `/pstack/poteto-mode` and `/pstack/setup-pstack` inject the skill body before the user's text, matching the Claude slash expansion.
-- **Auto-fire.** OpenCode has no SessionStart hook. The plugin appends `opencode/session-start-context.md` to every model call's instructions, so non-trivial work routes into `poteto-mode` without a standing `AGENTS.md` paragraph. It also appends `<config-home>/pstack-models.md` when that file exists.
+- **Skills.** On 2.x the plugin reads each `skills/<id>/SKILL.md`, registers the ID and description, and preserves the body and base directory. `disable-model-invocation: true` and `user-invocable: false` both become `opencode/autoinvoke: false`, so typed-only skills and principle leaves stay registered but out of the advertised list. Load a skill by ID with the `skill` tool, or mention `@<id>`. On 1.x the plugin appends the skill root to `skills.paths` in v1's `{ paths, urls }` shape and preserves whatever sources the user already had. 1.x has no skill tool: it exposes every skill directory as a slash command, so `/poteto-mode`, `/setup-pstack` and `/babysit` work by ID.
+- **Agents.** Both lines register `poteto-agent` and `comment-sicko` as `mode: subagent` with no model, so a native lane inherits the parent session's model. `comment-sicko` denies edits, as `permission: { edit: "deny" }` on 1.x and a deny rule on 2.x. The plugin does not register the `pstack-<family>-<effort>` Claude lane agents.
+- **Commands.** 2.x adds `/pstack/poteto-mode` and `/pstack/setup-pstack`, which inject the skill body before the user's text, matching the Claude slash expansion. 1.x needs no extra command because its skill commands already carry the bodies.
+- **Auto-fire.** OpenCode has no SessionStart hook. On 2.x the plugin appends `opencode/session-start-context.md` to a session's first model call and `<config-home>/pstack-models.md` to every call. On 1.x it pushes its own brief through `experimental.chat.system.transform` on every call, because 1.x regenerates the system prompt per request and has no session-scoped context hook; the model sheet rides the same hook.
 - **Tool mapping.** [`codex-tools.md`](../plugins/pstack/skills/poteto-mode/references/codex-tools.md) has an OpenCode column and a Waits on OpenCode section. `AGENTS.md` is the instructions file; OpenCode reads `CLAUDE.md` only as a fallback.
 - **Models.** `inherit-parent` and `auto` use `subagent` with `agent: "poteto-agent"`. Every explicit descriptor, including every `opencode:*` descriptor, uses the runner with `--parent opencode`, whose receipt proves the served model. `/setup-pstack` writes the sheet to `${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}/pstack-models.md`; the plugin appends it to each model call, so there is no include line or mirror.
 

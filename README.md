@@ -78,7 +78,9 @@ Start a new Codex task after installation so it can discover the new skills and 
 
 ### OpenCode
 
-Install the pstack package from the repository's main branch:
+pstack supports OpenCode 2.x and the 1.19 line from the same package. OpenCode calls the entry point its version knows: 2.x calls `setup`, 1.x calls `server`.
+
+**OpenCode 2.x.** Install the package from the repository's main branch:
 
 ```shell
 opencode plugin add 'github:<owner>/open-pstack#main::path:plugins/pstack'
@@ -90,26 +92,34 @@ On this fork, use:
 opencode plugin add 'github:Rawknee-69/opencode-pstack#main::path:plugins/pstack'
 ```
 
-#### Install with a prompt
-
-Paste this prompt into OpenCode:
-
-> Install pstack support into OpenCode. Run `opencode plugin add 'github:Rawknee-69/opencode-pstack#main::path:plugins/pstack'`, confirm the command exits 0, and tell me to restart OpenCode. Do not edit project files. After I restart, remind me to run `/pstack/setup-pstack`.
-
-For a local checkout, paste this prompt instead:
-
-> Add `/absolute/path/to/open-pstack/plugins/pstack` to the `plugins` array in my global `opencode.jsonc`, leave every other setting alone, and tell me to restart OpenCode. After I restart, remind me to run `/pstack/setup-pstack`.
-
-For a manual local checkout, add the package path directly:
+**OpenCode 1.x.** `opencode plugin add` installs npm modules, so add the package path to the `plugin` array (singular) in `~/.config/opencode/opencode.json`. The path is a clone of this repository, and 1.x loads it with no install step:
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["/absolute/path/to/open-pstack/plugins/pstack"]
+  "plugin": ["/absolute/path/to/open-pstack/plugins/pstack"]
 }
 ```
 
-Restart OpenCode after the first install. The plugin registers every pstack skill, the `poteto-agent` and `comment-sicko` subagents, and `/pstack/poteto-mode` and `/pstack/setup-pstack`. Load a skill with the `skill` tool, mention `@poteto-mode`, or run `/pstack/poteto-mode`. Run `/pstack/setup-pstack` once; it writes `<config-home>/pstack-models.md`, which the plugin loads automatically on later model calls.
+#### Install with a prompt
+
+Paste this prompt into OpenCode 2.x:
+
+> Install pstack support into OpenCode 2. Run `opencode plugin add 'github:Rawknee-69/opencode-pstack#main::path:plugins/pstack'`, confirm the command exits 0, and tell me to restart OpenCode. Do not edit project files. After I restart, remind me to run `/pstack/setup-pstack`.
+
+Paste this prompt into OpenCode 1.x, after cloning this repository:
+
+> Add `/absolute/path/to/open-pstack/plugins/pstack` to the `plugin` array in my global `opencode.json`, leave every other setting alone, and tell me to restart OpenCode. Do not run `opencode plugin add`; it installs npm modules only. After I restart, remind me to run `/setup-pstack`.
+
+#### What loads
+
+On 2.x, the plugin registers every pstack skill with OpenCode's skill registry, registers `poteto-agent` and `comment-sicko` as subagents, adds `/pstack/poteto-mode` and `/pstack/setup-pstack`, and appends the startup context and `<config-home>/pstack-models.md` to model calls. Load a skill with the `skill` tool or `@poteto-mode`.
+
+On 1.x, the plugin adds the same skill tree through `skills.paths`, so OpenCode exposes each skill as a slash command (`/poteto-mode`, `/setup-pstack`, `/babysit`, and so on) and has no `skill` tool. It registers the same two subagents and appends a 1.x routing brief plus the model sheet to each model call.
+
+**Check it loaded.** 2.x lists installed plugins with `opencode plugin list`. That command reads the global config, so a project-level install does not appear, and `No plugins found` means it read a different config home than the one you installed into (`OPENCODE_CONFIG_DIR`, then `XDG_CONFIG_HOME/opencode`, then `~/.config/opencode`). 1.x has no plugin list: `opencode debug skill` shows pstack skills located inside the package, and `opencode debug agent poteto-agent` shows the subagent.
+
+Restart OpenCode after installing. It loads plugins at server startup, so the session that ran the install keeps its old registries. Then run `/pstack/setup-pstack` on 2.x or `/setup-pstack` on 1.x. Either writes `<config-home>/pstack-models.md`, which the plugin loads on later model calls.
 
 ## Get started
 
@@ -173,7 +183,7 @@ That is the main workflow. The other skills are there when poteto-mode needs the
 | `in-your-own-words` | You want the agent to restate your goal and the problem before it starts. |
 | `sharpen` | You want a prompt rewritten deeper, not bigger, before you send it. It returns the rewritten prompt and does not do the task. |
 
-Plugin skills include `pstack:` in their name in Claude Code and Codex. In Claude Code, invoke a native skill such as `/pstack:architect`. In Codex, ask for the skill, such as `Use pstack:architect for this design.` In OpenCode, use the plain ID, such as `@architect` or the `skill` tool. See the [technical reference](docs/reference.md) for the full list.
+Plugin skills include `pstack:` in their name in Claude Code and Codex. In Claude Code, invoke a native skill such as `/pstack:architect`. In Codex, ask for the skill, such as `Use pstack:architect for this design.` In OpenCode 2.x, use the plain ID, such as `@architect` or the `skill` tool; on 1.x, run `/architect`. See the [technical reference](docs/reference.md) for the full list.
 
 ## Models and token use
 
@@ -190,7 +200,7 @@ All four apps read the same pstack skills. Only the way they start those skills 
 | Start poteto-mode | Claude loads a small startup instruction that can route non-trivial work into it. You can also run `/pstack:poteto-mode` yourself. | Ask for `pstack:poteto-mode` by name. Codex does not load the Claude startup instruction. | Run `/pstack:poteto-mode` by name. The Claude startup instruction does not fire in Grok. | Run `/pstack/poteto-mode`, mention `@poteto-mode`, or ask for the `poteto-mode` skill. The plugin injects its own startup instruction. |
 | Runs inside the app | Claude models stay inside Claude Code. | Codex models, such as Sol, stay inside Codex. | `inherit-parent` and `auto` stay inside Grok. | `inherit-parent` and `auto` stay inside OpenCode. |
 | Other models | Codex, Grok and the other external providers run through their command-line tools ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). | Claude, Grok and the other external providers run through their command-line tools ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). | Every explicit model, including Grok models, runs through its command-line tool ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). | Every explicit model, including OpenCode models, runs through the runner with `--parent opencode` ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). |
-| Skills and workflows | Shared with Codex, Grok and OpenCode. | Shared with Claude Code, Grok and OpenCode. | Shared with Claude Code, Codex and OpenCode. | Shared with Claude Code, Codex and Grok, with plain skill IDs and the `skill` tool. |
+| Skills and workflows | Shared with Codex, Grok and OpenCode. | Shared with Claude Code, Grok and OpenCode. | Shared with Claude Code, Codex and OpenCode. | Shared with Claude Code, Codex and Grok, with plain skill IDs and the `skill` tool on 2.x and slash commands on 1.x. |
 
 The other providers take part only through the runner. Open Pstack itself runs inside Claude Code, Codex, Grok or OpenCode. In T3 Code, the app T3 runs (Claude Code, Codex or OpenCode) loads the skills and the model sheet, and T3 starts each lane whose provider it offers.
 

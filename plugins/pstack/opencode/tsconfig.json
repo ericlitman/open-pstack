@@ -14,5 +14,5 @@
     "target": "esnext",
     "types": ["node"]
   },
-  "include": ["index.ts"]
+  "include": ["index.ts", "shared.ts", "v1.ts"]
 }
