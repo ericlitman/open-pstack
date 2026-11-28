@@ -78,13 +78,29 @@ Start a new Codex task after installation so it can discover the new skills and 
 
 ### OpenCode
 
-Add the pstack package to the `plugins` array in your global `opencode.jsonc`, or run the plugin command against this repository:
+Install the pstack package from the repository's main branch:
 
 ```shell
-opencode plugin add 'github:ericlitman/open-pstack#main::path:plugins/pstack'
+opencode plugin add 'github:<owner>/open-pstack#main::path:plugins/pstack'
 ```
 
-For a local checkout, use its absolute path:
+On this fork, use:
+
+```shell
+opencode plugin add 'github:Rawknee-69/opencode-pstack#main::path:plugins/pstack'
+```
+
+#### Install with a prompt
+
+Paste this prompt into OpenCode:
+
+> Install pstack support into OpenCode. Run `opencode plugin add 'github:Rawknee-69/opencode-pstack#main::path:plugins/pstack'`, confirm the command exits 0, and tell me to restart OpenCode. Do not edit project files. After I restart, remind me to run `/pstack/setup-pstack`.
+
+For a local checkout, paste this prompt instead:
+
+> Add `/absolute/path/to/open-pstack/plugins/pstack` to the `plugins` array in my global `opencode.jsonc`, leave every other setting alone, and tell me to restart OpenCode. After I restart, remind me to run `/pstack/setup-pstack`.
+
+For a manual local checkout, add the package path directly:
 
 ```jsonc
 {
@@ -93,7 +109,7 @@ For a local checkout, use its absolute path:
 }
 ```
 
-Start a new OpenCode session after the first install. The plugin registers every pstack skill, the `poteto-agent` and `comment-sicko` subagents, and `/pstack/poteto-mode` and `/pstack/setup-pstack`. Load a skill with the `skill` tool, mention `@poteto-mode`, or run `/pstack/poteto-mode`.
+Restart OpenCode after the first install. The plugin registers every pstack skill, the `poteto-agent` and `comment-sicko` subagents, and `/pstack/poteto-mode` and `/pstack/setup-pstack`. Load a skill with the `skill` tool, mention `@poteto-mode`, or run `/pstack/poteto-mode`. Run `/pstack/setup-pstack` once; it writes `<config-home>/pstack-models.md`, which the plugin loads automatically on later model calls.
 
 ## Get started
 

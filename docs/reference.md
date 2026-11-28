@@ -116,7 +116,7 @@ OpenCode is a parent harness. The same `skills/` tree ships as the `@open-pstack
   }
   ```
 
-  For a fork on GitHub, `opencode plugin add 'github:<owner>/open-pstack#main::path:plugins/pstack'` installs the same package. Start a new session after the first install so OpenCode reloads its registries.
+  For a fork on GitHub, `opencode plugin add 'github:<owner>/open-pstack#main::path:plugins/pstack'` installs the same package. On this fork, use `github:Rawknee-69/opencode-pstack#main`. The README's [OpenCode install prompt](../README.md#install-with-a-prompt) is the paste-able version. Start a new session after the first install so OpenCode reloads its registries.
 
 - **Skills.** The plugin reads each `skills/<id>/SKILL.md`, registers the ID and description, and preserves the body and base directory. `disable-model-invocation: true` and `user-invocable: false` both become `opencode/autoinvoke: false`, so typed-only skills and principle leaves stay registered but out of the advertised list. Load a skill by ID with the `skill` tool, or mention `@<id>`.
 - **Agents.** The plugin registers `poteto-agent` and `comment-sicko` as `mode: subagent` with no model, so a native lane inherits the parent session's model. `comment-sicko` denies the `edit` action. The plugin does not register the `pstack-<family>-<effort>` Claude lane agents.
