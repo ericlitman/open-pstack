@@ -56,7 +56,7 @@ Reflect never edits a skill inside the plugin cache, `<config-home>/plugins/cach
 | Grok | `.grok/skills/<skill>/` | `<config-home>/skills/<skill>/` |
 | OpenCode | `.opencode/skills/<skill>/` | `<config-home>/skills/<skill>/` |
 
-The copy registers beside the plugin's skill, under its plain ID on OpenCode and `pstack:<skill>` on Claude Code and Codex, and does not replace it. In the copy, rewrite each relative link that leaves the skill folder, such as `../poteto-mode/`, to the absolute path of that folder in the installed plugin.
+The copy registers under its plain ID on OpenCode, where the project or user copy takes precedence over the plugin's registration for that ID, and under its plain name beside the plugin's `pstack:<skill>` on Claude Code and Codex, where it does not replace it. In the copy, rewrite each relative link that leaves the skill folder, such as `../poteto-mode/`, to the absolute path of that folder in the installed plugin.
 
 ## Tool actions
 
@@ -77,7 +77,9 @@ The copy registers beside the plugin's skill, under its plain ID on OpenCode and
 | Track tasks (the todolist / `TodoWrite`) | `update_plan` | `todo_write` | `todowrite`, when `experimental.todo` is on |
 | Ask the human a fixed-choice question (`AskUserQuestion`) | Ask in plain text and let the user answer. Codex has no structured-choice tool. | `ask_user_question` | `question` |
 
-Subagent dispatch needs `multi_agent` enabled. Add to `<config-home>/config.toml`, using Codex's [config-home rule](#harness-config-homes):
+OpenCode has no user-invocable flag. The pstack plugin maps both `disable-model-invocation: true` and `user-invocable: false` to `opencode/autoinvoke: false`. Hidden skills remain loadable by exact ID, which is how poteto-mode reaches a principle leaf.
+
+On Codex, subagent dispatch needs `multi_agent` enabled. Add to `<config-home>/config.toml`, using Codex's [config-home rule](#harness-config-homes):
 
 ```toml
 [features]

@@ -67,7 +67,7 @@ export default Plugin.define({
         id,
         name: file.values.get("name") ?? id,
         ...(description === undefined ? {} : { description }),
-        autoinvoke: file.values.get("disable-model-invocation") !== "true",
+        autoinvoke: file.values.get("disable-model-invocation") !== "true" && file.values.get("user-invocable") !== "false",
         body: file.body,
       }];
     });
@@ -110,7 +110,31 @@ export default Plugin.define({
           name: `pstack/${id}`,
           description,
           execute: async ({ sessionID, prompt, delivery }) => {
-            await ctx.session.prompt({ sessionID, text: `${file.body}\n\n${prompt.text}`, delivery });
+            const { files: promptFiles, agents: promptAgents, skills: promptSkills, ...rest } = prompt;
+            const files = promptFiles?.map((file) => ({
+              uri: file.uri,
+              source: file.source ?? { type: "uri" as const, uri: file.uri },
+              ...(file.name === undefined ? {} : { name: file.name }),
+              ...(file.description === undefined ? {} : { description: file.description }),
+              ...(file.mention === undefined ? {} : { mention: file.mention }),
+            }));
+            const agents = promptAgents?.map((agent) => ({
+              name: agent.name,
+              ...(agent.mention === undefined ? {} : { mention: agent.mention }),
+            }));
+            const skills = promptSkills?.map((skill) => ({
+              id: skill.id,
+              ...(skill.mention === undefined ? {} : { mention: skill.mention }),
+            }));
+            await ctx.session.prompt({
+              ...rest,
+              sessionID,
+              text: `${file.body}\n\n${prompt.text}`,
+              delivery,
+              ...(files === undefined ? {} : { files }),
+              ...(agents === undefined ? {} : { agents }),
+              ...(skills === undefined ? {} : { skills }),
+            });
           },
         });
       }
@@ -118,6 +142,7 @@ export default Plugin.define({
 
     const started = new Set<string>();
     await ctx.session.hook("context", (event) => {
+      if (started.size > 1_000) started.clear();
       if (!started.has(event.sessionID)) {
         started.add(event.sessionID);
         const startup = startupContext();
