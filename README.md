@@ -117,7 +117,7 @@ On 2.x, the plugin registers every pstack skill with OpenCode's skill registry, 
 
 On 1.x, the plugin adds the same skill tree through `skills.paths`, so OpenCode exposes each skill as a slash command (`/poteto-mode`, `/setup-pstack`, `/babysit`, and so on) and has no `skill` tool. It registers the same two subagents and appends a 1.x routing brief plus the model sheet to each model call.
 
-**Check it loaded.** 2.x lists installed plugins with `opencode plugin list`. That command reads the global config, so a project-level install does not appear, and `No plugins found` means it read a different config home than the one you installed into (`OPENCODE_CONFIG_DIR`, then `XDG_CONFIG_HOME/opencode`, then `~/.config/opencode`). 1.x has no plugin list: `opencode debug skill` shows pstack skills located inside the package, and `opencode debug agent poteto-agent` shows the subagent.
+**Check it loaded.** 2.x lists config-declared plugins with `opencode plugin list` and the installed commit with `opencode plugin check`. Both read the global config home (`OPENCODE_CONFIG_DIR`, then `XDG_CONFIG_HOME/opencode`, then `~/.config/opencode`), so a project-level install, a `--pure` session, or a different home explains `No plugins found`; a running server also keeps the list it loaded at startup until you restart. 1.x has no plugin list: `opencode debug skill` shows pstack skills located inside the package, and `opencode debug agent poteto-agent` shows the subagent.
 
 Restart OpenCode after installing. It loads plugins at server startup, so the session that ran the install keeps its old registries. Then run `/pstack/setup-pstack` on 2.x or `/setup-pstack` on 1.x. Either writes `<config-home>/pstack-models.md`, which the plugin loads on later model calls.
 
