@@ -1,0 +1,24 @@
+{
+  "name": "@open-pstack/pstack",
+  "version": "1.22.0",
+  "type": "module",
+  "description": "pstack for OpenCode. Shares the Claude Code, Codex and Grok skill tree and registers it with OpenCode.",
+  "exports": {
+    ".": "./opencode/index.ts"
+  },
+  "files": [
+    "opencode",
+    "agents",
+    "skills"
+  ],
+  "scripts": {
+    "typecheck": "tsc --project opencode/tsconfig.json --noEmit --strict"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.2",
+    "typescript": "5.9.3"
+  }
+}

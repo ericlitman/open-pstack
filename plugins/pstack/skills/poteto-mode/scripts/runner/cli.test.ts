@@ -79,10 +79,10 @@ describe("runner CLI parsing", () => {
     let stdout = "";
     expect(await main(["--help"], Date.now(), { stdout: (value) => { stdout += value; }, stderr: () => {} })).toBe(0);
     expect(stdout).toStartWith(
-      "Usage: pstack-runner --parent <claude|codex|grok> --provider <claude|codex|grok|devin|opencode|dsh|amp|agy|cursor|muse> \\\n"
+      "Usage: pstack-runner --parent <claude|codex|grok|opencode> --provider <claude|codex|grok|devin|opencode|dsh|amp|agy|cursor|muse> \\\n"
     );
     const help = stdout.replaceAll("\n", " ");
-    expect(help).toContain("A Grok parent runs every explicit Grok descriptor here");
+    expect(help).toContain("A Grok or OpenCode parent runs every explicit descriptor of its own provider here");
     expect(help).toContain("A Claude or Codex parent rejects its own provider");
   });
 

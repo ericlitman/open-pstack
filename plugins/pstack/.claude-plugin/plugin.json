@@ -1,8 +1,8 @@
 {
   "name": "pstack",
   "displayName": "pstack",
-  "version": "1.21.0",
-  "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence. Ported from cursor/plugins/pstack for Claude Code and Codex.",
+  "version": "1.22.0",
+  "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence. Ported from cursor/plugins/pstack for Claude Code, Codex, Grok and OpenCode.",
   "author": {
     "name": "Lauren Tan"
   },

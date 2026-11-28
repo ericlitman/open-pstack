@@ -3,13 +3,13 @@
   "owner": {
     "name": "Eric Litman"
   },
-  "description": "Pstack for Claude Code and Codex, tracking Cursor's upstream pstack.",
+  "description": "Pstack for Claude Code, Codex, Grok and OpenCode, tracking Cursor's upstream pstack.",
   "plugins": [
     {
       "name": "pstack",
       "source": "./plugins/pstack",
       "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence.",
-      "version": "1.21.0",
+      "version": "1.22.0",
       "author": {
         "name": "Lauren Tan (original)"
       },

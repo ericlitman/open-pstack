@@ -55,7 +55,7 @@ export function adapterSuite(adapter: ProviderAdapter): void {
     const config = (request: Partial<LaneRequest> = {}) => adapter.launch.sidecar?.config?.content(lane(request)) ?? "";
 
     it("passes the requested model to the CLI unchanged", () => {
-      expect(argv().includes("suite-model") || config().includes("suite-model")).toBe(true);
+      expect(argv().some((token) => token === "suite-model" || token.startsWith("suite-model#")) || config().includes("suite-model")).toBe(true);
     });
 
     if (adapter.effortIn === "config") {
@@ -65,6 +65,12 @@ export function adapterSuite(adapter: ProviderAdapter): void {
         expect(high.filter((line) => !base.includes(line))).toEqual([expect.stringContaining("high")]);
         expect(base.filter((line) => !high.includes(line))).toEqual([]);
         expect(argv({ effort: "high" })).toEqual(argv({ effort: "default" }));
+      });
+    } else if (adapter.effortIn === "model-variant") {
+      it("carries the effort in the model variant and omits it for the default effort", () => {
+        expect(argv({ effort: "high" })).toContain("suite-model#high");
+        expect(argv({ effort: "default" })).toContain("suite-model");
+        expect(argv({ effort: "default" }).some((token) => token.includes("#"))).toBe(false);
       });
     } else if (adapter.effortIn === "flag") {
       it("omits exactly the effort flag and value for the default effort", () => {
