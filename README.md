@@ -174,7 +174,7 @@ This repository also keeps:
 
 ## Staying close to Lauren's pstack
 
-Open Pstack 1.21.1 keeps the pstack 0.15.36 sync at Cursor commit [`2776ddd2355d6d6c8747d3964600f28daf62f049`](https://github.com/cursor/plugins/commit/2776ddd2355d6d6c8747d3964600f28daf62f049) and includes the [selected backports documented in UPSTREAM.md](UPSTREAM.md#selected-backports-after-the-sync-point).
+Open Pstack 1.21.1 keeps the pstack 0.15.36 sync at Cursor commit [`2776ddd2355d6d6c8747d3964600f28daf62f049`](https://github.com/cursor/plugins/commit/2776ddd2355d6d6c8747d3964600f28daf62f049) and includes Lean 4 proof compilation from Cursor pstack 0.15.49 among the [selected backports documented in UPSTREAM.md](UPSTREAM.md#selected-backports-after-the-sync-point).
 
 The two projects have separate version numbers. The pstack version identifies Lauren's upstream content. The Open Pstack version identifies the Claude Code and Codex package built from it.
 

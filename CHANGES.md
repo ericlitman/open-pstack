@@ -7,6 +7,7 @@ This port applies the Cursor → Claude Code substitutions in skill bodies. Earl
 
 - `/reframe` compares plausible interpretations of ambiguous requests, identifies observable signals, and rewrites the request using verified terminology.
 - `/sharpen` asks for experiments to resolve choices that can be tested. `/statechart` handles Windows process cleanup and CRLF in TLC output.
+- `/statechart` adds Lean 4 proof compilation from Cursor pstack 0.15.49. It renders lemma dependencies and proof steps and reports gaps, native computation, and custom axioms.
 - The model catalog registers GPT‑6.2 Sol and Astra and retains the previous model IDs for compatibility.
 
 See [UPSTREAM.md](UPSTREAM.md#selected-backports-after-the-sync-point) for the source commits.

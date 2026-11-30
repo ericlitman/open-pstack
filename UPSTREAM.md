@@ -12,7 +12,7 @@ open-pstack tracks [Cursor's pstack](https://github.com/cursor/plugins/tree/main
 | Upstream version | `0.15.36` |
 | open-pstack version | `1.21.1` |
 
-The table above is the current Cursor sync point. Open Pstack 1.17.0 imported this 0.15.36 sync, and 1.18.0 to 1.21.1 keep it. `README-UPSTREAM.md` preserves the upstream pstack README verbatim. `CHANGES.md` and `NOTICE.md` describe the adaptations and provenance.
+The table above is the current Cursor sync point. Open Pstack 1.17.0 imported this 0.15.36 sync, and 1.18.0 to 1.21.1 keep it. `README-UPSTREAM.md` preserves the upstream pstack 0.15.49 README verbatim. `CHANGES.md` and `NOTICE.md` describe the adaptations and provenance.
 
 ## Selected backports after the sync point
 
@@ -21,8 +21,9 @@ The table above is the current Cursor sync point. Open Pstack 1.17.0 imported th
 | [#1324](https://github.com/cursor/plugins/pull/1324), [#1326](https://github.com/cursor/plugins/pull/1326) | Add the explicit `/reframe` skill with source checks and two or three interpretations of ambiguous requests. |
 | [#1236](https://github.com/cursor/plugins/pull/1236) | Ask `/sharpen` to propose an experiment for choices an experiment can settle. |
 | [#1292](https://github.com/cursor/plugins/pull/1292) | Port the `/statechart` Windows process handling, CRLF parsing, and the earlier SANY error reporting needed by those paths. Keep the port's strict exit code type. |
+| [#1366](https://github.com/cursor/plugins/pull/1366) | Port Lean 4 proof compilation, the shared TLA+/Lean launcher, Mermaid rendering, and the statechart help entry from Cursor pstack 0.15.49 at `4d5593ed7f5d978ab643800443aad3d8c131d289`. Retain strict TypeScript checking and run the upstream test corpus separately. |
 
-The cross-harness skill routing and the full-tree sync point remain at the recorded baseline. Cursor's shared worker and model-default rewrite is outside this backport.
+The full-tree sync point remains at the recorded baseline. This backport retains Open Pstack's cross-harness workflow instructions and configured model routing. The Cursor workflow rewrites in [#1236](https://github.com/cursor/plugins/pull/1236) and [#1249](https://github.com/cursor/plugins/pull/1249), and the Cursor Gemini defaults in [#1283](https://github.com/cursor/plugins/pull/1283) and [#1284](https://github.com/cursor/plugins/pull/1284), remain outside its scope.
 
 ## Upstream-only exclusions
 
