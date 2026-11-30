@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import {
-  defaultDescriptor,
   effortsOf,
   type LaneRequest,
   REGISTRY,
@@ -67,22 +66,29 @@ describe("registry data", () => {
   it("lists every role-default pair as a released pair", () => {
     const released = new Set(REGISTRY.releasedPairs.map((entry) => entry.pair));
     for (const { lanes } of REGISTRY.roleDefaults) {
-      for (const name of lanes) {
-        if (name === "inherit-parent" || name === "auto") continue;
+      for (const lane of lanes) {
+        if (typeof lane === "string") continue;
+        const [name, effort] = lane;
         const family = REGISTRY.families.find((entry) => entry.name === name)!;
         expect(released).toContain(`${family.provider}:${family.model}`);
+        expect(effortsOf(family)).toContain(effort);
       }
     }
   });
 
-  it("keeps the solo code roles on Sol and every panel on Opus, Sol and Grok", () => {
+  it("uses the upstream role defaults and distinct Opus efforts without changing manual choices", () => {
     const lanes = (role: string) => REGISTRY.roleDefaults.find((entry) => entry.role === role)?.lanes;
-    for (const role of ["bug-fix", "perf-issue", "hillclimb"]) expect([role, lanes(role)]).toEqual([role, ["sol"]]);
-    for (const role of ["arena runners", "arena cross-judge pool", "architect runners", "interrogate reviewers"]) {
-      expect([role, lanes(role)]).toEqual([role, ["opus", "sol", "grok"]]);
+    for (const role of ["feature, refactoring", "bug-fix", "perf-issue", "hillclimb", "judgment and prose"]) {
+      expect([role, lanes(role)]).toEqual([role, [["opus-5-5", "xhigh"]]]);
     }
-    for (const role of ["why investigators, synthesizer", "reflect tooling, judgment, divergent, synthesizer"]) {
-      expect([role, lanes(role)]).toEqual([role, ["inherit-parent"]]);
+    expect(lanes("swarm workers")).toEqual([["opus-5-5", "high"]]);
+    const review = [["opus-5-5", "high"], ["gemini-4-neon", "xhigh"]] as const;
+    expect(lanes("arena cross-judge pool")).toEqual(review);
+    for (const role of ["arena runners", "interrogate reviewers"]) {
+      expect([role, lanes(role)]).toEqual([role, [["fable", "high"], ...review]]);
+    }
+    for (const role of ["architect runners", "hardest tasks", "how explorer", "how explainer", "why investigators, synthesizer", "reflect tooling, judgment, divergent, synthesizer"]) {
+      expect(lanes(role)).toBeUndefined();
     }
   });
 
@@ -106,6 +112,7 @@ describe("registry data", () => {
       ["gemini-3.8-flash", "high"],
       ["composer-2.5", "default"],
       ["gemini-3.7-flash", "high"],
+      ["gemini-4-neon", "xhigh"],
     ]);
     expect(REGISTRY.families.filter((entry) => entry.provider === "claude").map((entry) => [entry.name, entry.model]))
       .toEqual([["fable", "fable"], ["opus", "opus"], ["sonnet", "sonnet"], ["opus-5-5", "claude-opus-5-5"], ["haiku-5-5", "claude-haiku-5-5"]]);
@@ -133,12 +140,14 @@ describe("registry data", () => {
     }
   });
 
-  it("renders each role default as its families' default descriptors, keeping aliases", () => {
+  it("renders each role default as its family's role-specific descriptor, keeping aliases", () => {
     const catalog = renderCatalog(REGISTRY).content;
     for (const { role, lanes } of REGISTRY.roleDefaults) {
-      const descriptors = lanes.map((name) => {
-        const family = REGISTRY.families.find((entry) => entry.name === name);
-        return family === undefined ? name : defaultDescriptor(family);
+      const descriptors = lanes.map((lane) => {
+        if (typeof lane === "string") return lane;
+        const [name, effort] = lane;
+        const family = REGISTRY.families.find((entry) => entry.name === name)!;
+        return `${family.provider}:${family.model}@${effort}`;
       });
       expect(catalog).toContain(`\n${role}: ${descriptors.join(", ")}\n`);
     }
@@ -278,7 +287,7 @@ describe("hand-written dispatch and setup rules", () => {
       "Do not invent a precedence rule.",
       "Do not probe or write while any inconsistency is unresolved.",
       "A failed probe writes nothing:",
-      "Run one probe per family",
+      "Probe each distinct `provider:model@effort` that will run",
       "normalized complete role map from step 2",
       "Match in this order: an exact model-matrix row, then a kept predecessor, then a rolling-alias revision.",
       "such as a registered exact pin, is never migratable",
@@ -300,11 +309,11 @@ describe("hand-written dispatch and setup rules", () => {
       .flatMap(([, roles]) => roles);
     expect(new Set(writers)).toEqual(new Set(["feature, refactoring", "bug-fix", "perf-issue", "hillclimb"]));
     const rule = section(setup, "### 3. Parse per-family efforts", "### 4. Collect one requested effort per family");
-    expect(rule).toContain("Lanes for these roles write files: `feature, refactoring`, `bug-fix`, `perf-issue`, and `hillclimb`, whose playbooks delegate with `isolated-write`; `hardest tasks`, which takes the hardest code changes; and `arena runners`, `architect runners`, `interrogate reviewers` and `swarm workers`, which write to their own worktrees or output directories.");
-    expect(readFileSync(join(PLUGIN_ROOT, "skills/poteto-mode/SKILL.md"), "utf8")).toContain("the hardest changes read `hardest tasks`");
+    expect(rule).toContain("Lanes for these roles write files: `feature, refactoring`, `bug-fix`, `perf-issue`, and `hillclimb`, whose playbooks delegate with `isolated-write`; and `arena runners`, `interrogate reviewers` and `swarm workers`, which write to their own worktrees or output directories.");
+    expect(readFileSync(join(PLUGIN_ROOT, "skills/poteto-mode/SKILL.md"), "utf8")).toContain("Use at most `xhigh` for workflow roles");
     expect(readFileSync(join(PLUGIN_ROOT, "skills/arena/SKILL.md"), "utf8")).toContain("Give each candidate its own output location (a git worktree");
     expect(readFileSync(join(PLUGIN_ROOT, "skills/swarm/SKILL.md"), "utf8")).toContain("in the worker's own worktree");
-    expect(readFileSync(join(PLUGIN_ROOT, "skills/architect/SKILL.md"), "utf8")).toContain("Take the runners from `architect runners` in the current harness's pstack model sheet, in place of Arena's `arena runners`.");
+    expect(readFileSync(join(PLUGIN_ROOT, "skills/architect/SKILL.md"), "utf8")).toContain("For a large or contested design, run the **arena** skill");
     expect(rule).toContain("or lists only `isolated-write-full-access` while its setting line from step 2 is missing or says `bounded`. Name the role and the provider, and say why.");
     expect(rule).toContain("The runner refuses that provider's writer lane before launch");
     const kinds = Object.fromEntries(REGISTRY.adapters.map((adapter) => [adapter.id, adapter.launch.supports.join(", ")]));
@@ -342,7 +351,7 @@ describe("hand-written dispatch and setup rules", () => {
     expect(dispatch).not.toMatch(/Bash sandbox, Codex `workspace-write`, and/);
     const load = section(setup, "### 2. Load current state", "### 3. Parse per-family efforts");
     expect(load.indexOf("Set the setting lines aside before the role overlay, the retired-role rule, and descriptor validation"))
-      .toBeLessThan(load.indexOf("is from a retired role. Drop it"));
+      .toBeLessThan(load.indexOf("is retired."));
     expect(load).toContain("including the line of a provider that no role uses");
     expect(load).toContain("A second line for one provider, a provider outside the [route table]");
     expect(load).toContain("Record `<provider> writer sandbox: full-access` on a yes and `<provider> writer sandbox: bounded` on a decline");
@@ -360,11 +369,9 @@ const REPO_ROOT = join(PLUGIN_ROOT, "../..");
 const ROLE_DEFAULTS = "model-catalog.md#role-defaults";
 const ROLE_POINTERS: Record<string, readonly string[]> = {
   "skills/arena/SKILL.md": ["arena runners", "arena cross-judge pool"],
-  "skills/architect/SKILL.md": ["architect runners"],
-  "skills/how/SKILL.md": ["how explorer", "how explainer"],
   "skills/interrogate/SKILL.md": ["interrogate reviewers"],
   "skills/swarm/SKILL.md": ["swarm workers"],
-  "skills/poteto-mode/SKILL.md": ["feature, refactoring", "bug-fix", "perf-issue", "hillclimb", "hardest tasks", "judgment and prose"],
+  "skills/poteto-mode/SKILL.md": ["feature, refactoring", "bug-fix", "perf-issue", "hillclimb", "judgment and prose", "swarm workers"],
   "skills/poteto-mode/playbooks/bug-fix.md": ["bug-fix"],
   "skills/poteto-mode/playbooks/feature.md": ["feature, refactoring"],
   "skills/poteto-mode/playbooks/hillclimb.md": ["hillclimb"],

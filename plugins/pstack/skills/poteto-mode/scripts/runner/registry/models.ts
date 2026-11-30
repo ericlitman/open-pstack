@@ -178,25 +178,35 @@ export const FAMILIES = [
     defaultEffort: "high",
     upstream: null,
   }),
+  family({
+    name: "gemini-4-neon",
+    label: "Gemini 4 Neon (Antigravity)",
+    provider: "agy",
+    model: "gemini-4-neon",
+    efforts: {
+      low: "gemini-4-neon-low",
+      medium: "gemini-4-neon-medium",
+      high: "gemini-4-neon-high",
+      xhigh: "gemini-4-neon-xhigh",
+    },
+    defaultEffort: "xhigh",
+    upstream: "gemini-4-neon-xhigh",
+  }),
 ] as const;
 export type FamilyName = (typeof FAMILIES)[number]["name"];
 
-const PANEL = ["opus", "sol", "grok"] as const;
+const WRITER = [["opus-5-5", "xhigh"]] as const;
+const REVIEW = [["opus-5-5", "high"], ["gemini-4-neon", "xhigh"]] as const;
+const PANEL = [["fable", "high"], ...REVIEW] as const;
 export const ROLE_DEFAULTS = [
-  { role: "feature, refactoring", lanes: ["grok"] },
-  { role: "bug-fix", lanes: ["sol"] },
-  { role: "perf-issue", lanes: ["sol"] },
-  { role: "hillclimb", lanes: ["sol"] },
-  { role: "judgment and prose", lanes: ["opus"] },
-  { role: "hardest tasks", lanes: ["opus"] },
-  { role: "how explorer", lanes: ["grok"] },
-  { role: "how explainer", lanes: ["opus"] },
-  { role: "why investigators, synthesizer", lanes: ["inherit-parent"] },
-  { role: "reflect tooling, judgment, divergent, synthesizer", lanes: ["inherit-parent"] },
+  { role: "feature, refactoring", lanes: WRITER },
+  { role: "bug-fix", lanes: WRITER },
+  { role: "perf-issue", lanes: WRITER },
+  { role: "hillclimb", lanes: WRITER },
+  { role: "judgment and prose", lanes: WRITER },
   { role: "arena runners", lanes: PANEL },
-  { role: "arena cross-judge pool", lanes: PANEL },
-  { role: "swarm workers", lanes: ["grok"] },
-  { role: "architect runners", lanes: PANEL },
+  { role: "arena cross-judge pool", lanes: REVIEW },
+  { role: "swarm workers", lanes: [["opus-5-5", "high"]] },
   { role: "interrogate reviewers", lanes: PANEL },
 ] as const satisfies readonly RoleDefault<FamilyName>[];
 
@@ -225,4 +235,5 @@ export const RELEASED_PAIRS = [
   { pair: "codex:gpt-6-astra", family: "astra" },
   { pair: "codex:gpt-6.2-sol", family: "sol" },
   { pair: "codex:gpt-6.2-astra", family: "astra" },
+  { pair: "agy:gemini-4-neon", family: "gemini-4-neon" },
 ] as const satisfies readonly ReleasedPair<FamilyName>[];

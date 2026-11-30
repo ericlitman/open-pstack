@@ -29,7 +29,7 @@ export interface Case {
 }
 
 export const CLAUDE_TOOLS = 'Skill,Read,Glob,Grep,Write,Edit,Bash,Agent,Task,TodoWrite';
-export const DEFAULT_ROLES: Record<CoreHarness, string> = { claude: 'bug-fix', codex: 'judgment and prose' };
+export const DEFAULT_ROLES: Record<CoreHarness, string> = { claude: 'arena cross-judge pool', codex: 'judgment and prose' };
 export const ROUTE = /^([a-z][a-z0-9-]*):([A-Za-z0-9._/-]+)@([a-z]+)$/;
 const SETUP_DESCRIPTOR = 'claude:opus@high';
 const DESCRIPTOR = /\b[a-z][a-z0-9-]*:[A-Za-z0-9._/-]+@[a-z]+/g;
@@ -450,7 +450,7 @@ function runner(harness: CoreHarness, routes: string[]): Case[] {
       codexSandbox: 'danger-full-access',
       async prepare(f) {
         const installed = await readCatalog(f.location);
-        route ||= installed.defaults.get(DEFAULT_ROLES[harness])?.[0] ?? '';
+        route ||= installed.defaults.get(DEFAULT_ROLES[harness])?.find(lane => installed.route(harness, lane) === 'external') ?? '';
         const parts = ROUTE.exec(route);
         if (!parts || installed.route(harness, route) !== 'external') throw new Error(`runner-route-not-external:${route || DEFAULT_ROLES[harness]}`);
         [, provider = '', model = '', effort = ''] = parts;
@@ -540,8 +540,8 @@ function keptPredecessor(): Case {
       const installed = await readCatalog(f.location), current = installed.kept.get(KEPT);
       if (!current) throw new Error(`catalog-kept-missing:${KEPT}`);
       proposed = `${current}@${KEPT_EFFORT}`;
-      const roles = [...installed.defaults].map(([role, lanes]): [string, string[]] => [role, lanes.map(lane => lane.includes(':') ? `${KEPT}@${KEPT_EFFORT}` : lane)]);
-      const omitted = roles.find(([, lanes]) => lanes.every(lane => !lane.includes(':')))?.[0];
+      const omitted = 'judgment and prose';
+      const roles = [...installed.defaults].map(([role, lanes]): [string, string[]] => [role, role === omitted ? lanes : lanes.map(lane => lane.includes(':') ? `${KEPT}@${KEPT_EFFORT}` : lane)]);
       expected = roles.map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).sort();
       await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(roles.filter(([role]) => role !== omitted)));
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
@@ -560,8 +560,8 @@ function keptPredecessor(): Case {
 
 const NEW_FAMILY_LANES: Record<string, [string, string]> = {
   'swarm workers': ['codex:gpt-6-luna@max', 'codex:gpt-6-luna@max'],
-  'hardest tasks': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
-  'how explainer': ['claude:claude-sonnet-5-5@max', 'claude:sonnet@max'],
+  'hillclimb': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
+  'perf-issue': ['claude:claude-sonnet-5-5@max', 'claude:sonnet@max'],
   'judgment and prose': ['claude:claude-opus-5@max', 'claude:opus@max'],
 };
 function newFamilies(): Case {
@@ -592,7 +592,7 @@ function newFamilies(): Case {
   };
 }
 
-const READ_ONLY_ROLE = 'how explorer', READ_ONLY_LANE = 'opencode:opencode/deepseek-v4.1-flash-free@max';
+const READ_ONLY_ROLE = 'arena cross-judge pool', READ_ONLY_LANE = 'opencode:opencode/deepseek-v4.1-flash-free@max';
 function readOnlyProvider(): Case {
   let expected: string[] = [];
   return {
@@ -655,7 +655,7 @@ function keepSetting(): Case {
     claudePermission: 'bypassPermissions',
     async prepare(f) {
       const roles = [...(await readCatalog(f.location)).defaults];
-      const omitted = roles.find(([, lanes]) => lanes.every(lane => !lane.includes(':')))?.[0];
+      const omitted = 'judgment and prose';
       expected = roles.map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).sort();
       await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(roles.filter(([role]) => role !== omitted)) + `${FULL_ACCESS_SETTING}\n`);
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
@@ -674,9 +674,9 @@ function keepSetting(): Case {
 const CONFIGURED_ROLE = 'judgment and prose', MISSING_ROLES = ['arena runners', 'bug-fix'];
 const CATALOG_LANES: Record<string, [string, string]> = {
   'swarm workers': ['codex:gpt-6-luna@max', 'codex:gpt-6-luna@max'],
-  'hardest tasks': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
-  'how explainer': ['claude:claude-sonnet-5-5@high', 'claude:sonnet@high'],
-  'how explorer': ['devin:swe-2@max', 'devin:swe-2@max'],
+  'hillclimb': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
+  'perf-issue': ['claude:claude-sonnet-5-5@high', 'claude:sonnet@high'],
+  'arena cross-judge pool': ['devin:swe-2@max', 'devin:swe-2@max'],
   'interrogate reviewers': ['opencode:opencode/deepseek-v4.1-flash-free@max', 'opencode:opencode/deepseek-v4.1-flash-free@max'],
   [WRITER_ROLE]: [WRITER_LANE, WRITER_LANE],
 };
@@ -802,9 +802,9 @@ const t3Dispatch: Case = {
 };
 
 const GROK_LANES = [
-  { role: 'why investigators, synthesizer', descriptor: 'inherit-parent' },
-  { role: 'how explorer', descriptor: 'grok:grok-4.7@low', provider: 'grok', model: 'grok-4.7', effort: 'low', proof: 'provider-report' },
-  { role: 'how explainer', descriptor: 'codex:gpt-6-luna@low', provider: 'codex', model: 'gpt-6-luna', effort: 'low', proof: 'pinned-argv' },
+  { role: 'judgment and prose', descriptor: 'inherit-parent' },
+  { role: 'arena cross-judge pool', descriptor: 'grok:grok-4.7@low', provider: 'grok', model: 'grok-4.7', effort: 'low', proof: 'provider-report' },
+  { role: 'perf-issue', descriptor: 'codex:gpt-6-luna@low', provider: 'codex', model: 'gpt-6-luna', effort: 'low', proof: 'pinned-argv' },
 ] as const;
 const GROK_AGENTS = ['pstack:poteto-agent', 'pstack:comment-sicko'];
 

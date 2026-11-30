@@ -37,7 +37,7 @@ export function effortsOf(entry: FamilyEntry): readonly Effort[] {
   return ids === null ? entry.efforts as readonly Effort[] : EFFORTS.filter((effort) => ids[effort] !== undefined);
 }
 
-export type LaneDefault<F extends string> = F | "inherit-parent" | "auto";
+export type LaneDefault<F extends string> = readonly [family: F, effort: Effort] | "inherit-parent" | "auto";
 
 export interface RoleDefault<F extends string = string> {
   readonly role: string;

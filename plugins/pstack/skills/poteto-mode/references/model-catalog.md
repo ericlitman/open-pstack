@@ -8,14 +8,14 @@ Model and provider facts for [`provider-dispatch.md`](provider-dispatch.md), whi
 
 | Family | Label | Provider | Model | Default effort | Selectable efforts | Claude-native agents | Status | Upstream pstack choice |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| fable | Fable | claude | fable | max | low medium high xhigh max | `pstack-fable-<effort>` | optional | - |
-| sol | GPT-6.2 Sol | codex | gpt-6.2-sol | max | low medium high xhigh max ultra | - | default | gpt-5.6-sol-max |
-| grok | Grok 4.7 | grok | grok-4.7 | xhigh | low medium high xhigh max | - | default | grok-4.7-xhigh-fast |
-| opus | Opus | claude | opus | max | low medium high xhigh max | `pstack-opus-<effort>` | default | opus |
+| fable | Fable | claude | fable | max | low medium high xhigh max | `pstack-fable-<effort>` | default | - |
+| sol | GPT-6.2 Sol | codex | gpt-6.2-sol | max | low medium high xhigh max ultra | - | optional | gpt-5.6-sol-max |
+| grok | Grok 4.7 | grok | grok-4.7 | xhigh | low medium high xhigh max | - | optional | grok-4.7-xhigh-fast |
+| opus | Opus | claude | opus | max | low medium high xhigh max | `pstack-opus-<effort>` | optional | opus |
 | luna | GPT-6 Luna | codex | gpt-6-luna | max | low medium high xhigh max | - | optional | - |
 | astra | GPT-6.2 Astra | codex | gpt-6.2-astra | max | low medium high xhigh max ultra | - | optional | - |
 | sonnet | Sonnet | claude | sonnet | max | low medium high xhigh max | `pstack-sonnet-<effort>` | optional | - |
-| opus-5-5 | Opus 5.5 | claude | claude-opus-5-5 | max | low medium high xhigh max | `pstack-opus-5-5-<effort>` | optional | claude-opus-5-5-xhigh |
+| opus-5-5 | Opus 5.5 | claude | claude-opus-5-5 | max | low medium high xhigh max | `pstack-opus-5-5-<effort>` | default | claude-opus-5-5-xhigh |
 | haiku-5-5 | Haiku 5.5 | claude | claude-haiku-5-5 | max | low medium high xhigh max | `pstack-haiku-5-5-<effort>` | optional | - |
 | swe-2 | SWE-2 | devin | swe-2 | max | medium high max | - | optional | - |
 | swe-1.6 | SWE-1.6 | devin | swe-1.6 | default | default | - | optional | - |
@@ -26,6 +26,7 @@ Model and provider facts for [`provider-dispatch.md`](provider-dispatch.md), whi
 | gemini-3.8-flash | Gemini 3.8 Flash (Antigravity) | agy | gemini-3.8-flash | high | low medium high | - | optional | - |
 | composer-2.5 | Composer 2.5 (Cursor) | cursor | composer-2.5 | default | default | - | optional | - |
 | gemini-3.7-flash | Gemini 3.7 Flash (Cursor) | cursor | gemini-3.7-flash | high | low medium high | - | optional | - |
+| gemini-4-neon | Gemini 4 Neon (Antigravity) | agy | gemini-4-neon | xhigh | low medium high xhigh | - | default | gemini-4-neon-xhigh |
 
 A family is `default` when a role default names it and `optional` otherwise. A Claude-native agent exists for each selectable effort of a Claude family.
 
@@ -45,6 +46,10 @@ Effort in the model ID: for these families the effort selects the CLI model, and
 | gemini-3.7-flash | low | `gemini-3.7-flash-low` |
 | gemini-3.7-flash | medium | `gemini-3.7-flash-medium` |
 | gemini-3.7-flash | high | `gemini-3.7-flash-high` |
+| gemini-4-neon | low | `gemini-4-neon-low` |
+| gemini-4-neon | medium | `gemini-4-neon-medium` |
+| gemini-4-neon | high | `gemini-4-neon-high` |
+| gemini-4-neon | xhigh | `gemini-4-neon-xhigh` |
 
 ## Kept predecessors and normalization
 
@@ -245,19 +250,13 @@ The complete first-run sheet. A sheet that lacks a role uses that role's line he
 
 Provider-qualified per-role choices. Read the installed pstack provider-dispatch reference before dispatching a configured role. Every documented role remains present. `inherit-parent` and `auto` use the parent model natively and still count as one panel lane.
 
-feature, refactoring: grok:grok-4.7@xhigh
-bug-fix: codex:gpt-6.2-sol@max
-perf-issue: codex:gpt-6.2-sol@max
-hillclimb: codex:gpt-6.2-sol@max
-judgment and prose: claude:opus@max
-hardest tasks: claude:opus@max
-how explorer: grok:grok-4.7@xhigh
-how explainer: claude:opus@max
-why investigators, synthesizer: inherit-parent
-reflect tooling, judgment, divergent, synthesizer: inherit-parent
-arena runners: claude:opus@max, codex:gpt-6.2-sol@max, grok:grok-4.7@xhigh
-arena cross-judge pool: claude:opus@max, codex:gpt-6.2-sol@max, grok:grok-4.7@xhigh
-swarm workers: grok:grok-4.7@xhigh
-architect runners: claude:opus@max, codex:gpt-6.2-sol@max, grok:grok-4.7@xhigh
-interrogate reviewers: claude:opus@max, codex:gpt-6.2-sol@max, grok:grok-4.7@xhigh
+feature, refactoring: claude:claude-opus-5-5@xhigh
+bug-fix: claude:claude-opus-5-5@xhigh
+perf-issue: claude:claude-opus-5-5@xhigh
+hillclimb: claude:claude-opus-5-5@xhigh
+judgment and prose: claude:claude-opus-5-5@xhigh
+arena runners: claude:fable@high, claude:claude-opus-5-5@high, agy:gemini-4-neon@xhigh
+arena cross-judge pool: claude:claude-opus-5-5@high, agy:gemini-4-neon@xhigh
+swarm workers: claude:claude-opus-5-5@high
+interrogate reviewers: claude:fable@high, claude:claude-opus-5-5@high, agy:gemini-4-neon@xhigh
 ```

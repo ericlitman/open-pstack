@@ -3,14 +3,14 @@
 Open Pstack lands on green: Mergify merges a ready PR to main once verify and exact-head live-gate pass and no review thread is unresolved, and a workflow resolves Unfret's own threads. A PR that touches `.github/` or the Mergify config also waits for Unfret, and workflow changes require operator queueing.
 This port applies the Cursor → Claude Code substitutions in skill bodies. Earlier drafts left them flagged; this revision resolves them. A later pass added a Codex build that shares the same skills; see [Codex port](#codex-port) below.
 
-## 1.21.1 adds selected Cursor backports
+## 1.22.0 syncs to Cursor pstack 0.15.49
 
-- `/reframe` compares plausible interpretations of ambiguous requests, identifies observable signals, and rewrites the request using verified terminology.
-- `/sharpen` asks for experiments to resolve choices that can be tested. `/statechart` handles Windows process cleanup and CRLF in TLC output.
-- `/statechart` adds Lean 4 proof compilation from Cursor pstack 0.15.49. It renders lemma dependencies and proof steps and reports gaps, native computation, and custom axioms.
-- The model catalog registers GPT‑6.2 Sol and Astra and retains the previous model IDs for compatibility.
+- `/how` explores and explains in one native read-only lane. `/why` traces the source record directly. `/reflect` reads the active transcript and asks before editing a local skill copy.
+- `/architect` compares two shapes and routes larger design decisions to Arena. Worker kickoffs link to a shared instruction file. Multi-phase plans use a checklist. Figure-it-out takes over work previously routed to Orchestrate.
+- Code and prose default to Opus 5.5 at xhigh. The default panel uses Fable, Opus 5.5 and Gemini 4 Neon. Setup offers budget presets and keeps active custom role choices. Workflow dispatch caps effort at xhigh. GPT-6.2 Sol and Astra remain available alongside their kept predecessor descriptors.
+- `/reframe` compares interpretations. `/sharpen` asks for experiments. `/statechart` handles Windows process cleanup and CRLF and renders Lean 4 proof audits with dependency graphs, proof steps and gaps.
 
-See [UPSTREAM.md](UPSTREAM.md#selected-backports-after-the-sync-point) for the source commits.
+See [UPSTREAM.md](UPSTREAM.md#decisions-for-01537-through-01549) for the upstream commits and port adaptations.
 
 ## 1.21.0 adds Grok as a parent harness
 

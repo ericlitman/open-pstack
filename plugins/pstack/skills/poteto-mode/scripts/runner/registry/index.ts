@@ -119,7 +119,3 @@ export function resolveLane(request: LaneRequest): Lane {
     timeoutMs: request.timeoutMs,
   } as Lane;
 }
-
-export function defaultDescriptor(family: FamilyEntry): string {
-  return `${family.provider}:${family.model}@${family.defaultEffort}`;
-}

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join } from "node:path";
 import { type AccessKind, PARENTS, type Parent } from "../types.ts";
 import { access, type EnvPolicy, type ProviderAdapter } from "./contract.ts";
-import { defaultDescriptor, effortsOf, modelIds, REGISTRY, type Registry } from "./index.ts";
+import { effortsOf, modelIds, REGISTRY, type Registry } from "./index.ts";
 
 export interface GeneratedFile {
   readonly path: string;
@@ -66,7 +66,10 @@ function environment(adapter: ProviderAdapter, long: boolean): string {
 const list = (items: readonly string[]): string => items.length === 0 ? "none" : items.join("; ");
 
 export function renderCatalog(registry: Registry): GeneratedFile {
-  const named = new Set<string>(registry.roleDefaults.flatMap((entry) => entry.lanes));
+  const families = new Map(registry.families.map((entry) => [entry.name, entry]));
+  const named = new Set<string>(registry.roleDefaults.flatMap(({ lanes }) =>
+    lanes.flatMap((lane) => typeof lane === "string" ? [] : [lane[0]]),
+  ));
   const parents = Object.keys(PARENTS) as Parent[];
   const lines = [
     `<!-- Generated from registry/models.ts and registry/providers.ts; do not edit. ${WRITE_HINT} -->`,
@@ -164,9 +167,12 @@ export function renderCatalog(registry: Registry): GeneratedFile {
     "```markdown",
     ...SHEET_HEADER,
     "",
-    ...registry.roleDefaults.map(({ role, lanes }) => `${role}: ${lanes.map((name) => {
-      const family = registry.families.find((entry) => entry.name === name);
-      return family === undefined ? name : defaultDescriptor(family);
+    ...registry.roleDefaults.map(({ role, lanes }) => `${role}: ${lanes.map((lane) => {
+      if (typeof lane === "string") return lane;
+      const [name, effort] = lane;
+      const family = families.get(name);
+      if (!family || !effortsOf(family).includes(effort)) throw new Error(`Invalid default for ${role}: ${name}@${effort}`);
+      return `${family.provider}:${family.model}@${effort}`;
     }).join(", ")}`),
     "```",
     "",

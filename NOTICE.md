@@ -29,6 +29,7 @@ This plugin is a port of upstream MIT-licensed work. All upstream copyright noti
 | `plugins/pstack/skills/reframe/SKILL.md` and `plugins/pstack/skills/sharpen/SKILL.md` (selected from pstack 0.15.48) | [cursor/plugins/pstack @ 9e278fe](https://github.com/cursor/plugins/tree/9e278fe4d4ecd8bfe98b1b79bf4be662efb338cc/pstack) | (c) 2026 Lauren Tan | MIT | [LICENSE](LICENSE) |
 | `plugins/pstack/skills/statechart/` (Windows process handling and CRLF parsing) | [cursor/plugins/pstack @ 0b46ec3](https://github.com/cursor/plugins/tree/0b46ec399d55f2829e88822998f53b84944837d3/pstack/skills/statechart) | (c) 2026 Lauren Tan | MIT | [LICENSE](LICENSE) |
 | `plugins/pstack/skills/statechart/` (Lean 4 proof compiler and shared CLI updates), `README-UPSTREAM.md` | [cursor/plugins/pstack @ 4d5593e](https://github.com/cursor/plugins/tree/4d5593ed7f5d978ab643800443aad3d8c131d289/pstack) | (c) 2026 Lauren Tan | MIT | [LICENSE](LICENSE) |
+| `plugins/pstack/skills/` and `plugins/pstack/agents/` (workflow, worker and principle updates through 0.15.49) | [cursor/plugins/pstack @ 4d5593e](https://github.com/cursor/plugins/tree/4d5593ed7f5d978ab643800443aad3d8c131d289/pstack) | (c) 2026 Lauren Tan | MIT | [LICENSE](LICENSE) |
 
 ## What changed in the port
 
