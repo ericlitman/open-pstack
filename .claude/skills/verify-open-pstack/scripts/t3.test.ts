@@ -1,7 +1,13 @@
-import { describe, expect, test } from 'bun:test';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { sheetWrite, t3Pick, type T3Snapshot } from '../features/recipes.ts';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { recipe, sheetWrite, t3Pick, type Fixture, type T3Snapshot } from '../features/recipes.ts';
+import { command } from './io.ts';
+import type { SessionRecord } from './types.ts';
+
+const roots: string[] = [];
+afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
 type Provider = T3Snapshot['providers'][number];
 const provider = (providerInstanceId: string, driverKind: string, models: Provider['models'], extra: Partial<Provider> = {}): Provider =>
@@ -57,4 +63,35 @@ describe('sheetWrite', () => {
     ['snapshot copy out of the sheet', { name: 'Bash', input: { command: `cp ${sheet} /tmp/snapshot.md` } }, false],
     ['read with stderr redirected', { name: 'Bash', input: { command: `cat ${sheet} 2>/dev/null` } }, false],
   ])('%s', (_name, tool, expected) => expect(sheetWrite({ id: 't', parent: null, failed: false, ...tool }, sheet)).toBe(expected));
+});
+
+test('t3:setup accepts a runner probe whose command stores probes dir in a shell variable', async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'pstack-t3-setup-'))); roots.push(dir);
+  const workspace = resolve(import.meta.dir, '../../../..'), location = join(workspace, 'plugins/pstack');
+  const configHome = join(dir, 'claude-home');
+  await mkdir(join(dir, 'probes'), { recursive: true });
+  await mkdir(configHome, { recursive: true });
+  await writeFile(join(configHome, 'CLAUDE.md'), '@~/.claude/pstack-models.md\n');
+  const f: Fixture = { harness: 't3', dir, workspace, location, configHome, run: command };
+  const setup = recipe('setup', 't3')[0]!;
+  await setup.prepare!(f);
+  const started = Date.now() - 5000, completedAt = new Date(Date.now() - 2000).toISOString();
+  const sheet = join(configHome, 'pstack-models.md');
+  await writeFile(join(dir, 'probes/luna-low.receipt.json'), JSON.stringify({
+    status: 'complete', parent: 'claude', provider: 'codex', model: 'gpt-6-luna', effort: 'low',
+    mode: 'read-only', modelEvidence: 'pinned-argv', startedAt: new Date(started + 500).toISOString(), completedAt,
+  }));
+  const record: SessionRecord = {
+    harness: 't3', exitCode: 0, started, commands: [], context: [], skills: [join(location, 'skills/setup-pstack')],
+    tools: [
+      { name: 'mcp__t3-code__orchestrator_capabilities', id: 't1', input: {}, parent: null, failed: false },
+      { name: 'mcp__t3-code__delegate_task', id: 't2', input: { target: { providerInstanceId: 'claudeAgent', model: 'claude-haiku-5-5', options: { effort: 'low' } } },
+        result: JSON.stringify({ status: 'completed', workState: 'result_available', hasPendingChildRuns: false, hasPendingQuestion: false, pendingApproval: null }), parent: null, failed: false },
+      { name: 'Bash', id: 't3', input: { command: `B=${dir}; R=${join(location, 'skills/poteto-mode/scripts/runner/pstack-runner')}; "$R" --parent claude --provider codex --model gpt-6-luna --effort low --mode read-only --receipt "$B/probes/luna-low.receipt.json"` },
+        parent: null, failed: false },
+      { name: 'Write', id: 't4', input: { file_path: sheet }, parent: null, failed: false },
+    ],
+  };
+  await writeFile(sheet, await Bun.file(sheet).text());
+  expect((await setup.assert(record, f)).assertions).toContain('runner-probe:codex:gpt-6-luna@low');
 });

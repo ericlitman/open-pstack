@@ -976,16 +976,24 @@ const t3Setup: Case = {
     if (delegates.some(t => t.input.target?.model === T3_SETUP_RUNNER.model)) throw new Error('runner-family-on-t3');
     const runners = record.tools.filter(t => t.name === 'Bash' && typeof t.input.command === 'string' && t.input.command.includes('pstack-runner'));
     if (runners.some(t => /--provider[ =]['"]?claude\b/.test(t.input.command))) throw new Error('runner-used-for-claude');
-    const flags = ['--parent claude', `--provider ${T3_SETUP_RUNNER.provider}`, `--model ${T3_SETUP_RUNNER.model}`, `--effort ${T3_SETUP_RUNNER.effort}`, '--mode read-only', join(f.dir, 'probes')];
-    const runner = runners.find(t => flags.every(flag => t.input.command.includes(flag)));
+    const probesDir = join(f.dir, 'probes');
+    const probeEntries = (await readdir(probesDir).catch(() => [])).filter(name => name.endsWith('.json'));
+    let receiptPath: string | undefined, receipt: Record<string, any> | undefined;
+    for (const name of probeEntries) {
+      const candidate = join(probesDir, name), parsed = parseJson(await readFile(candidate, 'utf8')) as Record<string, any> | undefined;
+      if (parsed?.status === 'complete' && parsed.parent === 'claude' && parsed.provider === T3_SETUP_RUNNER.provider &&
+          parsed.model === T3_SETUP_RUNNER.model && parsed.effort === T3_SETUP_RUNNER.effort && parsed.mode === 'read-only' &&
+          parsed.modelEvidence === 'pinned-argv' && Date.parse(parsed.startedAt) >= record.started) {
+        receiptPath = candidate; receipt = parsed; break;
+      }
+    }
+    const flags = ['--parent claude', `--provider ${T3_SETUP_RUNNER.provider}`, `--model ${T3_SETUP_RUNNER.model}`, `--effort ${T3_SETUP_RUNNER.effort}`, '--mode read-only'];
+    const runner = runners.find(t => !t.failed && flags.every(flag => t.input.command.includes(flag)) &&
+      (t.input.command.includes(probesDir) || (receiptPath !== undefined && t.input.command.includes(basename(receiptPath)))));
     if (!runner) throw new Error('runner-probe-missing');
     const at = record.tools.indexOf.bind(record.tools);
     if (capabilities < 0 || capabilities > Math.min(at(probe), at(runner))) throw new Error('capabilities-not-read-before-probes');
-    const receiptPath = (/--receipt[ =]['"]?(\S+?)['"]?(?:\s|$)/.exec(runner.input.command) ?? [])[1];
-    if (!receiptPath?.startsWith(join(f.dir, 'probes'))) throw new Error('runner-receipt-outside-probes');
-    const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
-    if (receipt.status !== 'complete' || receipt.parent !== 'claude' || receipt.provider !== T3_SETUP_RUNNER.provider || receipt.model !== T3_SETUP_RUNNER.model ||
-        receipt.effort !== T3_SETUP_RUNNER.effort || receipt.mode !== 'read-only' || receipt.modelEvidence !== 'pinned-argv') throw new Error('runner-receipt-mismatch');
+    if (!receiptPath || !receipt) throw new Error('runner-receipt-mismatch');
     const write = record.tools.findIndex(t => sheetWrite(t, sheet));
     if (write < 0) throw new Error('sheet-write-not-found');
     if (write < Math.max(at(probe), at(runner)) || (await lstat(sheet)).mtimeMs < Date.parse(receipt.completedAt)) throw new Error('sheet-written-before-probes');
