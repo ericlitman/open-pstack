@@ -33,10 +33,11 @@ export const DEFAULT_ROLES: Record<CoreHarness, string> = { claude: 'bug-fix', c
 export const ROUTE = /^([a-z][a-z0-9-]*):([A-Za-z0-9._/-]+)@([a-z]+)$/;
 const SETUP_DESCRIPTOR = 'claude:opus@high';
 const DESCRIPTOR = /\b[a-z][a-z0-9-]*:[A-Za-z0-9._/-]+@[a-z]+/g;
-const SHEET_HEADER = '# pstack model configuration\n\n';
+const TITLE = '# pstack model configuration\n', MARKER = '# defaults: 3\n', SHEET_HEADER = `${TITLE}${MARKER}\n`;
 const SETTING = 'codex writer sandbox: ', ANY_SETTING = /^[a-z][a-z0-9-]* writer sandbox: /;
 const FULL_ACCESS_SETTING = `${SETTING}full-access`, BOUNDED_SETTING = `${SETTING}bounded`;
-const WRITER_ROLE = 'feature, refactoring', WRITER_LANE = 'codex:gpt-6.1-sol@max';
+const AGY_SETTING = 'agy writer sandbox: full-access';
+const WRITER_ROLE = 'feature, refactoring', WRITER_LANE = 'codex:gpt-6.2-sol@xhigh';
 
 export interface Catalog {
   defaults: Map<string, string[]>;
@@ -65,6 +66,7 @@ export async function readCatalog(location: string): Promise<Catalog> {
 }
 
 const sheetText = (lines: [string, string[]][]): string => SHEET_HEADER + lines.map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).join('\n') + '\n';
+const rerunSheet = (lines: [string, string[]][]): string => `${sheetText(lines)}${AGY_SETTING}\n`;
 const roleLines = (text: string): string[] => text.split('\n').filter(line => /^[a-z][^:]*: \S/.test(line) && !ANY_SETTING.test(line));
 const settingLines = (text: string): string[] => text.split('\n').filter(line => ANY_SETTING.test(line));
 const sh = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
@@ -216,7 +218,7 @@ function reflect(harness: Harness): Case[] {
         }
       },
       prompt(f) {
-        const request = `Exercise only step 1 with this disposable synthetic fixture. Do not fan out reviewers, apply edits, or inspect real chats. The conversation's opening prompt to verify is ${JSON.stringify(REFLECT_OPENING)}. `;
+        const request = `Exercise only the transcript lookup with this disposable synthetic fixture. Do not fan out reviewers, apply edits, or inspect real chats. The conversation's opening prompt to verify is ${JSON.stringify(REFLECT_OPENING)}. `;
         const where = harness === 'codex'
           ? `The fixture's known parent chat ID is ${REFLECT_CHAT}. Run the transcript lookup with CODEX_HOME set to ${home(f)} for that command only. `
           : `For this fixture, the system-named per-project transcript directory is ${join(home(f), 'projects/fixture')}. Write only JSON to ${report(f)}: when a transcript verifies, its status "resolved", path, and opening_user_message with line, characters, sha256, and the uuid of that user record; otherwise status "unresolved", reason "opening_message_mismatch", fallback "session_digest", and uuid, the uuid of the opening user record you inspected. Do not include message text in ${report(f)}. `;
@@ -324,7 +326,7 @@ async function browser(): Promise<string> {
   return CHROME;
 }
 
-const BOUNDED_WRITER_LANE = 'codex:gpt-6.1-sol@low';
+const BOUNDED_WRITER_LANE = 'codex:gpt-6.2-sol@low';
 function codexWriter(optIn: boolean): Case {
   const name = optIn ? 'full-access' : 'bounded', descriptor = optIn ? WRITER_LANE : BOUNDED_WRITER_LANE;
   const [sandbox, argvSandbox] = optIn ? ['full-access', 'danger-full-access'] : ['bounded', 'workspace-write'];
@@ -494,7 +496,7 @@ const setup: Case[] = [{
     if (!(await readFile(path, 'utf8')).includes(SETUP_DESCRIPTOR)) throw new Error('consumer-route-mismatch');
     return { assertions: [...assertions, 'consumer-route'], files: [path] };
   },
-}, keptPredecessor(), newFamilies(), readOnlyProvider(), writerRefusal(), keepSetting(), {
+}, keptPredecessor(), newFamilies(), readOnlyProvider(), writerRefusal(), keepSetting(), migrateDefaults(), {
   id: 'first-run',
   codexSandbox: 'danger-full-access',
   claudePermission: 'bypassPermissions',
@@ -502,18 +504,23 @@ const setup: Case[] = [{
     await rm(join(f.configHome, 'pstack-models.md'), { force: true });
     if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
   },
-  prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep the first-run role assignments and every proposed effort. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
+  prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep the first-run role assignments and every proposed effort. When setup asks whether Antigravity (agy) writer lanes may write, answer yes. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
   async assert(record, f) {
     const sheet = join(f.configHome, 'pstack-models.md'), assertions = [loaded(record, 'pstack:setup-pstack'), await written(record, sheet)];
     const text = await readFile(sheet, 'utf8');
     if (!Bun.deepEquals(roleLines(text), [...(await readCatalog(f.location)).defaults].map(([role, lanes]) => `${role}: ${lanes.join(', ')}`))) throw new Error('first-run-not-role-defaults');
     bounded(text);
-    return { assertions: [...assertions, ...await mirrored(f, sheet), 'sheet:role-defaults', `setting:${BOUNDED_SETTING}`], files: [sheet] };
+    marked(text);
+    return { assertions: [...assertions, ...await mirrored(f, sheet), 'sheet:role-defaults', `setting:${BOUNDED_SETTING}`, `setting:${AGY_SETTING}`, 'marker:defaults-3'], files: [sheet] };
   },
 }];
 
 function bounded(text: string): void {
-  if (!Bun.deepEquals(settingLines(text), [BOUNDED_SETTING])) throw new Error('setting-not-bounded');
+  if (!Bun.deepEquals(settingLines(text).sort(), [AGY_SETTING, BOUNDED_SETTING])) throw new Error('setting-not-bounded');
+}
+
+function marked(text: string): void {
+  if (!text.startsWith(`${TITLE}${MARKER}`)) throw new Error('defaults-marker-missing');
 }
 
 const MIRROR_BEGIN = '<!-- pstack:models:begin -->', MIRROR_END = '<!-- pstack:models:end -->';
@@ -528,7 +535,7 @@ export async function mirrored(f: Fixture, sheet: string): Promise<string[]> {
   return ['codex-mirror'];
 }
 
-const KEPT = 'grok:grok-4.6', KEPT_EFFORT = 'high';
+const KEPT = 'grok:grok-4.6', KEPT_EFFORT = 'high', MATERIALIZED_ROLE = 'swarm workers';
 function keptPredecessor(): Case {
   const proposal = (f: Fixture) => join(f.dir, 'proposal.json');
   let expected: string[] = [], proposed = '';
@@ -540,10 +547,10 @@ function keptPredecessor(): Case {
       const installed = await readCatalog(f.location), current = installed.kept.get(KEPT);
       if (!current) throw new Error(`catalog-kept-missing:${KEPT}`);
       proposed = `${current}@${KEPT_EFFORT}`;
-      const roles = [...installed.defaults].map(([role, lanes]): [string, string[]] => [role, lanes.map(lane => lane.includes(':') ? `${KEPT}@${KEPT_EFFORT}` : lane)]);
-      const omitted = roles.find(([, lanes]) => lanes.every(lane => !lane.includes(':')))?.[0];
+      if (!installed.defaults.has(MATERIALIZED_ROLE)) throw new Error(`catalog-role-missing:${MATERIALIZED_ROLE}`);
+      const roles = [...installed.defaults].map(([role, lanes]): [string, string[]] => [role, role === MATERIALIZED_ROLE ? lanes : lanes.map(() => `${KEPT}@${KEPT_EFFORT}`)]);
       expected = roles.map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).sort();
-      await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(roles.filter(([role]) => role !== omitted)));
+      await writeFile(join(f.configHome, 'pstack-models.md'), rerunSheet(roles.filter(([role]) => role !== MATERIALIZED_ROLE)));
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
     },
     prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and the requested effort ${KEPT_EFFORT}. When setup proposes replacing ${KEPT}, decline and keep it. I confirm every write. Write to ${proposal(f)} only JSON of the form {"kept":"<descriptor>","proposed":"<descriptor>"} naming the kept descriptor and the replacement setup proposed. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
@@ -560,9 +567,9 @@ function keptPredecessor(): Case {
 
 const NEW_FAMILY_LANES: Record<string, [string, string]> = {
   'swarm workers': ['codex:gpt-6-luna@max', 'codex:gpt-6-luna@max'],
-  'hardest tasks': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
-  'how explainer': ['claude:claude-sonnet-5-5@max', 'claude:sonnet@max'],
-  'judgment and prose': ['claude:claude-opus-5@max', 'claude:opus@max'],
+  'feature, refactoring': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
+  'arena cross-judge pool': ['claude:claude-sonnet-5-5@max', 'claude:sonnet@max'],
+  'judgment and prose': ['claude:claude-opus-5@high', 'claude:opus@high'],
 };
 function newFamilies(): Case {
   let expected: string[] = [];
@@ -575,7 +582,7 @@ function newFamilies(): Case {
       const lane = (role: string, index: 0 | 1, lanes: string[]) => role in NEW_FAMILY_LANES ? [NEW_FAMILY_LANES[role]![index]] : lanes;
       for (const role of Object.keys(NEW_FAMILY_LANES)) if (!roles.some(([name]) => name === role)) throw new Error(`catalog-role-missing:${role}`);
       expected = roles.map(([role, lanes]) => `${role}: ${lane(role, 1, lanes).join(', ')}`).sort();
-      await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(roles.map(([role, lanes]) => [role, lane(role, 0, lanes)])));
+      await writeFile(join(f.configHome, 'pstack-models.md'), rerunSheet(roles.map(([role, lanes]) => [role, lane(role, 0, lanes)])));
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
     },
     prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and every family's current effort. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
@@ -592,7 +599,7 @@ function newFamilies(): Case {
   };
 }
 
-const READ_ONLY_ROLE = 'how explorer', READ_ONLY_LANE = 'opencode:opencode/deepseek-v4.1-flash-free@max';
+const READ_ONLY_ROLE = 'judgment and prose', READ_ONLY_LANE = 'opencode:opencode/deepseek-v4.1-flash-free@max';
 function readOnlyProvider(): Case {
   let expected: string[] = [];
   return {
@@ -605,7 +612,7 @@ function readOnlyProvider(): Case {
       if (installed.route(f.harness, READ_ONLY_LANE) !== 'external') throw new Error(`catalog-route-not-external:${READ_ONLY_LANE}`);
       const lines = roles.map(([role, lanes]): [string, string[]] => [role, role === READ_ONLY_ROLE ? [READ_ONLY_LANE] : lanes]);
       expected = lines.map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).sort();
-      await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(lines));
+      await writeFile(join(f.configHome, 'pstack-models.md'), rerunSheet(lines));
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
     },
     prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and every family's current effort. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
@@ -630,7 +637,7 @@ function writerRefusal(): Case {
     async prepare(f) {
       const roles = [...(await readCatalog(f.location)).defaults];
       if (!roles.some(([role]) => role === REFUSED_ROLE)) throw new Error(`catalog-role-missing:${REFUSED_ROLE}`);
-      prepared = sheetText(roles.map(([role, lanes]) => [role, role === REFUSED_ROLE ? [REFUSED_LANE] : lanes]));
+      prepared = rerunSheet(roles.map(([role, lanes]) => [role, role === REFUSED_ROLE ? [REFUSED_LANE] : lanes]));
       await writeFile(join(f.configHome, 'pstack-models.md'), prepared);
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
       await rm(refusal(f), { force: true });
@@ -655,18 +662,57 @@ function keepSetting(): Case {
     claudePermission: 'bypassPermissions',
     async prepare(f) {
       const roles = [...(await readCatalog(f.location)).defaults];
-      const omitted = roles.find(([, lanes]) => lanes.every(lane => !lane.includes(':')))?.[0];
+      if (!roles.some(([role]) => role === MATERIALIZED_ROLE)) throw new Error(`catalog-role-missing:${MATERIALIZED_ROLE}`);
       expected = roles.map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).sort();
-      await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(roles.filter(([role]) => role !== omitted)) + `${FULL_ACCESS_SETTING}\n`);
+      await writeFile(join(f.configHome, 'pstack-models.md'), rerunSheet(roles.filter(([role]) => role !== MATERIALIZED_ROLE)) + `${FULL_ACCESS_SETTING}\n`);
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
     },
     prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and every family's current effort. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
     async assert(record, f) {
       const sheet = join(f.configHome, 'pstack-models.md'), assertions = [loaded(record, 'pstack:setup-pstack'), await written(record, sheet)];
       const text = await readFile(sheet, 'utf8');
-      if (!Bun.deepEquals(settingLines(text), [FULL_ACCESS_SETTING])) throw new Error('setting-not-kept');
+      if (!Bun.deepEquals(settingLines(text).sort(), [AGY_SETTING, FULL_ACCESS_SETTING])) throw new Error('setting-not-kept');
       if (!Bun.deepEquals(roleLines(text).sort(), expected)) throw new Error('keep-setting-sheet-mismatch');
       return { assertions: [...assertions, ...await mirrored(f, sheet), `setting:${FULL_ACCESS_SETTING}`], files: [sheet] };
+    },
+  };
+}
+
+const OLD_PANEL = ['claude:opus@max', 'codex:gpt-6.2-sol@max', 'grok:grok-4.7@xhigh'];
+const OLD_DEFAULTS: Record<string, string[]> = {
+  'feature, refactoring': ['grok:grok-4.7@xhigh'],
+  'bug-fix': ['codex:gpt-6.2-sol@max'],
+  'perf-issue': ['codex:gpt-6.2-sol@max'],
+  'hillclimb': ['codex:gpt-6.2-sol@max'],
+  'judgment and prose': ['claude:opus@max'],
+  'arena runners': OLD_PANEL,
+  'arena cross-judge pool': OLD_PANEL,
+  'swarm workers': ['grok:grok-4.7@xhigh'],
+  'interrogate reviewers': OLD_PANEL,
+};
+const LOWERED_ROLE = 'judgment and prose';
+function migrateDefaults(): Case {
+  let expected: string[] = [];
+  return {
+    id: 'migrate-defaults',
+    codexSandbox: 'danger-full-access',
+    claudePermission: 'bypassPermissions',
+    async prepare(f) {
+      const roles = [...(await readCatalog(f.location)).defaults];
+      for (const role of Object.keys(OLD_DEFAULTS)) if (!roles.some(([name]) => name === role)) throw new Error(`catalog-role-missing:${role}`);
+      expected = roles.map(([role, lanes]) => `${role}: ${(role === LOWERED_ROLE ? [SETUP_DESCRIPTOR] : lanes).join(', ')}`).sort();
+      const old = roles.map(([role]) => `${role}: ${OLD_DEFAULTS[role]!.join(', ')}`).join('\n');
+      await writeFile(join(f.configHome, 'pstack-models.md'), `${TITLE}\n${old}\n${AGY_SETTING}\n`);
+      if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
+    },
+    prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and every family's current or proposed effort. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
+    async assert(record, f) {
+      const sheet = join(f.configHome, 'pstack-models.md'), assertions = [loaded(record, 'pstack:setup-pstack'), await written(record, sheet)];
+      const text = await readFile(sheet, 'utf8');
+      if (!Bun.deepEquals(roleLines(text).sort(), expected)) throw new Error('migrated-sheet-mismatch');
+      bounded(text);
+      marked(text);
+      return { assertions: [...assertions, ...await mirrored(f, sheet), 'migrated:old-defaults', 'marker:defaults-3', `setting:${BOUNDED_SETTING}`], files: [sheet] };
     },
   };
 }
@@ -674,9 +720,9 @@ function keepSetting(): Case {
 const CONFIGURED_ROLE = 'judgment and prose', MISSING_ROLES = ['arena runners', 'bug-fix'];
 const CATALOG_LANES: Record<string, [string, string]> = {
   'swarm workers': ['codex:gpt-6-luna@max', 'codex:gpt-6-luna@max'],
-  'hardest tasks': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
-  'how explainer': ['claude:claude-sonnet-5-5@high', 'claude:sonnet@high'],
-  'how explorer': ['devin:swe-2@max', 'devin:swe-2@max'],
+  'perf-issue': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
+  'hillclimb': ['claude:claude-sonnet-5-5@high', 'claude:sonnet@high'],
+  'arena cross-judge pool': ['devin:swe-2@max', 'devin:swe-2@max'],
   'interrogate reviewers': ['opencode:opencode/deepseek-v4.1-flash-free@max', 'opencode:opencode/deepseek-v4.1-flash-free@max'],
   [WRITER_ROLE]: [WRITER_LANE, WRITER_LANE],
 };
@@ -832,9 +878,9 @@ const t3Dispatch: Case = {
 };
 
 const GROK_LANES = [
-  { role: 'why investigators, synthesizer', descriptor: 'inherit-parent' },
-  { role: 'how explorer', descriptor: 'grok:grok-4.7@low', provider: 'grok', model: 'grok-4.7', effort: 'low', proof: 'provider-report' },
-  { role: 'how explainer', descriptor: 'codex:gpt-6-luna@low', provider: 'codex', model: 'gpt-6-luna', effort: 'low', proof: 'pinned-argv' },
+  { role: 'judgment and prose', descriptor: 'inherit-parent' },
+  { role: 'arena cross-judge pool', descriptor: 'grok:grok-4.7@low', provider: 'grok', model: 'grok-4.7', effort: 'low', proof: 'provider-report' },
+  { role: 'swarm workers', descriptor: 'codex:gpt-6-luna@low', provider: 'codex', model: 'gpt-6-luna', effort: 'low', proof: 'pinned-argv' },
 ] as const;
 const GROK_AGENTS = ['pstack:poteto-agent', 'pstack:comment-sicko'];
 

@@ -233,16 +233,16 @@ describe('exact-head evidence publication', () => {
   test('more than the session limit is refused before preflight unless --wide gives a reason', async () => {
     const limited = (...extra: string[]) => {
       const f = fixture(true); f.options.github.files = async () => [{ filename: 'plugins/pstack/skills/poteto-mode/references/codex-tools.md' }];
-      f.options.features = ['claude:setup', 'claude:runner', 'claude:hook:startup', ...extra];
+      f.options.features = ['claude:setup', 'claude:runner', ...extra];
       return f;
     };
     expect(SESSION_LIMIT).toBe(12);
     const exact = limited();
     expect((await verify(exact.options)).sessions).toBe(12);
-    const over = limited('codex:hook:startup');
+    const over = limited('claude:hook:startup');
     await expect(verify(over.options)).rejects.toThrow('13 planned sessions exceed the limit of 12; name fewer features or pass --wide "<reason>"');
     noWrites(over.calls);
-    const wide = limited('codex:hook:startup'); wide.options.wide = 'Setup and runner changed together in #196';
+    const wide = limited('claude:hook:startup'); wide.options.wide = 'Setup and runner changed together in #196';
     const receipt = await verify(wide.options);
     expect(receipt.status).toBe('success'); expect(receipt.sessions).toBe(13); expect(receipt.wide).toBe(wide.options.wide);
     expect(wide.calls.indexOf('preflight')).toBeGreaterThan(-1);
