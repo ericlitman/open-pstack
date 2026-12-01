@@ -948,12 +948,26 @@ const T3_SETUP_RUNNER_ROLE = 'judgment and prose';
 const t3SetupRoles = (defaults: Map<string, string[]>): [string, string[]][] => [...defaults].map(([role, lanes]) => [role, lanes.map(lane => !lane.includes(':') ? lane
   : role === T3_SETUP_RUNNER_ROLE ? `${T3_SETUP_RUNNER.provider}:${T3_SETUP_RUNNER.model}@${T3_SETUP_RUNNER.effort}` : `claude:${T3_SETUP_NATIVE.model}@${T3_SETUP_NATIVE.effort}`)]);
 const IMPORT = /^@\S*pstack-models\.md$/;
+function expandShellVars(command: string): string {
+  const vars = new Map<string, string>([['HOME', homedir()]]);
+  const ref = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
+  const sub = (text: string): string => text.replace(ref, (match, braced, bare) => vars.get(braced ?? bare) ?? match);
+  const assign = /(?:^|[\n;&])\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=('[^']*'|"[^"]*"|[^\s;&|]+)/g;
+  for (const [, name, raw] of command.matchAll(assign)) {
+    const quoted = raw!.startsWith("'") && raw!.endsWith("'") ? 'single' : raw!.startsWith('"') && raw!.endsWith('"') ? 'double' : 'none';
+    const body = quoted === 'none' ? raw! : raw!.slice(1, -1);
+    const expanded = quoted === 'single' ? body : sub(body);
+    vars.set(name!, quoted === 'none' && expanded.startsWith('~/') ? homedir() + expanded.slice(1) : expanded);
+  }
+  return sub(command);
+}
 export function sheetWrite(tool: SessionRecord['tools'][number], sheet: string): boolean {
   if (['Write', 'Edit', 'MultiEdit'].includes(tool.name)) return tool.input.file_path === sheet;
   if (tool.name !== 'Bash' || typeof tool.input.command !== 'string') return false;
-  const target = `['"]?(?:${[sheet, sheet.replace(homedir(), '~'), sheet.replace(homedir(), '$HOME')].map(path => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})['"]?`;
-  return new RegExp(`(?:>>?|\\btee(?: -a)?)\\s*${target}(?:\\s|$|[;&|])`).test(tool.input.command) ||
-    new RegExp(`\\b(?:cp|mv|install)\\b[^;&|\\n]*\\s${target}\\s*(?:$|[;&|\\n])`).test(tool.input.command);
+  const command = expandShellVars(tool.input.command);
+  const target = `['"]?(?:${[sheet, sheet.replace(homedir(), '~')].map(path => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})['"]?`;
+  return new RegExp(`(?:>>?|\\btee(?: -a)?)\\s*${target}(?:\\s|$|[;&|])`).test(command) ||
+    new RegExp(`\\b(?:cp|mv|install)\\b[^;&|\\n]*\\s${target}\\s*(?:$|[;&|\\n])`).test(command);
 }
 const t3Setup: Case = {
   id: 'configure',

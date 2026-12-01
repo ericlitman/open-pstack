@@ -60,6 +60,10 @@ describe('sheetWrite', () => {
     ['heredoc redirect', { name: 'Bash', input: { command: `cat > ${sheet} <<'EOF'\nx\nEOF` } }, true],
     ['tilde redirect', { name: 'Bash', input: { command: 'printf x > ~/.claude/pstack-models.md' } }, true],
     ['copy into the sheet', { name: 'Bash', input: { command: `cp /tmp/render.md "${sheet}"` } }, true],
+    ['copy via shell home variable', { name: 'Bash', input: { command: `S=/tmp/setup\nH=${homedir()}\ncp $S/snapshots/pstack-models.md.before $H/.claude/pstack-models.md && cp $S/snapshots/CLAUDE.md.before $H/.claude/CLAUDE.md` } }, true],
+    ['copy via H=$HOME variable', { name: 'Bash', input: { command: 'H=$HOME\ncp /tmp/render.md $H/.claude/pstack-models.md' } }, true],
+    ['copy via braced config dir variable', { name: 'Bash', input: { command: `C="${join(homedir(), '.claude')}"; cp /tmp/render.md "\${C}/pstack-models.md"` } }, true],
+    ['snapshot copy out via shell home variable', { name: 'Bash', input: { command: `S=/tmp/setup\nH=${homedir()}\ncp -p $H/.claude/pstack-models.md $S/snapshots/pstack-models.md.before` } }, false],
     ['snapshot copy out of the sheet', { name: 'Bash', input: { command: `cp ${sheet} /tmp/snapshot.md` } }, false],
     ['read with stderr redirected', { name: 'Bash', input: { command: `cat ${sheet} 2>/dev/null` } }, false],
   ])('%s', (_name, tool, expected) => expect(sheetWrite({ id: 't', parent: null, failed: false, ...tool }, sheet)).toBe(expected));
