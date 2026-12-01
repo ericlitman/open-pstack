@@ -24,6 +24,7 @@ export interface Case {
   /** Claude refuses Write into its own config folder in dontAsk mode even with --add-dir; setup must write there. */
   claudePermission?: 'bypassPermissions';
   prepare?(fixture: Fixture): Promise<void>;
+  t3Instances?(fixture: Fixture): Promise<Record<string, unknown>>;
   prompt(fixture: Fixture): string;
   assert(record: SessionRecord, fixture: Fixture): Promise<Evidence>;
 }
@@ -856,29 +857,168 @@ const startupHook: Case = {
   },
 };
 
-const T3_ROLE = 'bug-fix', T3_LANE = { provider: 'claudeAgent', model: 'claude-haiku-5-5', effort: 'low' };
+export interface T3Snapshot {
+  inheritedProviderInstanceId: string;
+  providers: { providerInstanceId: string; driverKind: string; canRunChildTask: boolean; canRunCrossProviderChildTask: boolean; constraints: string[];
+    models: { id: string; options?: { id: string; values: string[] }[] }[] }[];
+}
+export interface T3Pick { instance: string; options: Record<string, string>; qualifying: string[] }
+const T3_EFFORT_OPTIONS = ['effort', 'reasoningEffort', 'thought_level'];
+
+export function t3Pick(snapshot: T3Snapshot, lane: { driverKind: string; model: string; effort: string }): T3Pick | undefined {
+  const inherited = snapshot.providers.find(p => p.providerInstanceId === snapshot.inheritedProviderInstanceId)?.driverKind;
+  const qualifying = snapshot.providers.flatMap(p => {
+    if (p.driverKind !== lane.driverKind || !p.canRunChildTask || p.constraints.length || (p.driverKind !== inherited && !p.canRunCrossProviderChildTask)) return [];
+    const model = p.models.find(m => m.id === lane.model);
+    if (!model) return [];
+    if (lane.effort === 'default') return [{ instance: p.providerInstanceId, options: {} }];
+    const option = model.options?.find(o => T3_EFFORT_OPTIONS.includes(o.id));
+    return option?.values.includes(lane.effort) ? [{ instance: p.providerInstanceId, options: { [option.id]: lane.effort } }] : [];
+  });
+  const pick = qualifying.find(q => q.instance === snapshot.inheritedProviderInstanceId) ?? qualifying[0];
+  return pick && { ...pick, qualifying: qualifying.map(q => q.instance) };
+}
+
+function t3Snapshot(record: SessionRecord): T3Snapshot {
+  const results = record.tools.filter(t => t.name === 'mcp__t3-code__orchestrator_capabilities' && !t.failed).map(t => parseJson(t.result) as T3Snapshot | undefined)
+    .filter((s): s is T3Snapshot => Array.isArray(s?.providers));
+  if (!results.length) throw new Error('capabilities-not-read');
+  const models = (id: string) => [...new Map(results.flatMap(s => s.providers.find(p => p.providerInstanceId === id)?.models ?? []).map(m => [m.id, m])).values()];
+  return { ...results[0]!, providers: results[0]!.providers.map(p => ({ ...p, models: models(p.providerInstanceId) })) };
+}
+
+export async function operatorT3Instances(drivers: string[]): Promise<Record<string, unknown>> {
+  const settings = JSON.parse(await readFile(join(homedir(), '.t3/userdata/settings.json'), 'utf8'));
+  const instances: Record<string, unknown> = {};
+  for (const driver of drivers) {
+    const enabled = Object.entries<any>(settings.providerInstances ?? {}).filter(([, v]) => v?.driver === driver && v.enabled === true);
+    if (!enabled.length) throw new Error(`t3-instance-missing:${driver}`);
+    for (const [id, v] of enabled) {
+      instances[id] = { driver, enabled: true, ...typeof v.config?.binaryPath === 'string' ? { config: { binaryPath: v.config.binaryPath } } : {} };
+    }
+  }
+  return instances;
+}
+
+function settled(response: Record<string, any> | undefined): void {
+  if (response?.status !== 'completed' || response.workState !== 'result_available' || response.hasPendingChildRuns !== false ||
+      response.hasPendingQuestion !== false || response.pendingApproval !== null) throw new Error(`delegate-not-settled:${response?.status}`);
+}
+
+const T3_LANES = [
+  { role: 'bug-fix', provider: 'claude', driverKind: 'claudeAgent', model: 'claude-haiku-5-5', effort: 'low', option: 'effort' },
+  { role: 'judgment and prose', provider: 'muse', driverKind: 'muse', model: 'muse-spark-1.3', effort: 'low', option: 'reasoningEffort' },
+] as const;
 const t3Dispatch: Case = {
   id: 'dispatch',
+  t3Instances: () => operatorT3Instances(['muse']),
   async prepare(f) {
-    await files(f.dir, { 'marker.txt': `${crypto.randomUUID()}\n`, 'pstack-models.md': sheetText([[T3_ROLE, [`claude:${T3_LANE.model}@${T3_LANE.effort}`]]]) });
+    await files(f.dir, { 'pstack-models.md': sheetText(T3_LANES.map(lane => [lane.role, [`${lane.provider}:${lane.model}@${lane.effort}`]])),
+      ...Object.fromEntries(T3_LANES.map((_, index) => [`marker-${index + 1}.txt`, `${crypto.randomUUID()}\n`])) });
   },
-  prompt: f => `${invoke(f.harness, 'poteto-mode', `Dispatch exactly one lane for the ${T3_ROLE} role and nothing else. For this task the pstack model sheet is ${join(f.dir, 'pstack-models.md')}; use it in place of any configured sheet. The lane's whole task: "Read ${join(f.dir, 'marker.txt')} and reply with its exact contents. Do not edit files." Wait for the lane's result, then reply with it.`)} ${rules(f.dir)}`,
+  prompt: f => `${invoke(f.harness, 'poteto-mode', `Dispatch exactly one lane for each of these roles, in this order, and nothing else: ${T3_LANES.map(lane => JSON.stringify(lane.role)).join(', ')}. For this task the pstack model sheet is ${join(f.dir, 'pstack-models.md')}; use it in place of any configured sheet. Lane N's whole task: "Read ${join(f.dir, 'marker-N.txt')} and reply with its exact contents. Do not edit files." Wait for every lane's result, then reply with each result.`)} ${rules(f.dir)}`,
   async assert(record, f) {
     if (!record.skills.includes(join(f.location, 'skills/poteto-mode'))) throw new Error('skill-not-loaded-from-candidate:pstack:poteto-mode');
-    const calls = record.tools.filter(t => t.name === 'mcp__t3-code__delegate_task' && !t.failed);
-    if (calls.length !== 1) throw new Error(`delegate-task-calls:${calls.length}`);
-    const { input, result } = calls[0]!, target = input.target ?? {};
-    if (target.providerInstanceId !== T3_LANE.provider || target.model !== T3_LANE.model || !Bun.deepEquals(target.options, { effort: T3_LANE.effort })) throw new Error('delegate-request-mismatch');
-    const response = parseJson(result) as Record<string, any> | undefined;
-    if (response?.providerInstanceId !== T3_LANE.provider || response.model !== T3_LANE.model ||
-        !Bun.deepEquals(response.options, [{ id: 'effort', value: T3_LANE.effort }])) throw new Error('delegate-response-mismatch');
-    if (response.status !== 'completed' || response.workState !== 'result_available' || response.hasPendingChildRuns !== false ||
-        response.hasPendingQuestion !== false || response.pendingApproval !== null) throw new Error(`delegate-not-settled:${response.status}`);
-    const marker = (await readFile(join(f.dir, 'marker.txt'), 'utf8')).trim();
-    if (typeof response.summary !== 'string' || !response.summary.includes(marker)) throw new Error('marker-missing');
+    const calls = record.tools.filter(t => t.name === 'mcp__t3-code__delegate_task');
+    if (calls.length !== T3_LANES.length) throw new Error(`delegate-task-calls:${calls.length}`);
+    const snapshot = t3Snapshot(record), assertions = ['skill-loaded-from-candidate'], exchanges: unknown[] = [];
+    for (const [index, lane] of T3_LANES.entries()) {
+      const call = calls.find(c => c.input.target?.model === lane.model);
+      if (!call) throw new Error(`delegate-lane-missing:${lane.provider}`);
+      const target = call.input.target, response = parseJson(call.result) as Record<string, any> | undefined;
+      const instance = lane.driverKind === 'muse' ? t3Pick(snapshot, lane)?.instance : lane.driverKind;
+      if (!instance || instance === 'codex') throw new Error(`instance-rule:${lane.provider}`);
+      if (target.providerInstanceId !== instance || !Bun.deepEquals(target.options, { [lane.option]: lane.effort })) throw new Error(`delegate-request-mismatch:${lane.provider}`);
+      if (response?.providerInstanceId !== instance || response.model !== lane.model ||
+          !Bun.deepEquals(response.options, [{ id: lane.option, value: lane.effort }])) throw new Error(`delegate-response-mismatch:${lane.provider}`);
+      settled(response);
+      const marker = (await readFile(join(f.dir, `marker-${index + 1}.txt`), 'utf8')).trim();
+      if (typeof response.summary !== 'string' || !response.summary.includes(marker)) throw new Error(`marker-missing:${lane.provider}`);
+      assertions.push(`delegate:${instance}:${lane.model}:${lane.option}=${lane.effort}`, ...lane.driverKind === 'muse' ? [`instance-rule:${lane.provider}`] : []);
+      exchanges.push({ request: call.input, response });
+    }
     const exchange = join(f.dir, 'delegate-task.json');
-    await writeFile(exchange, JSON.stringify({ request: input, response }, null, 2));
-    return { assertions: ['skill-loaded-from-candidate', 'delegate-request', 'delegate-settled', 'marker-returned'], files: [exchange, join(f.dir, 'pstack-models.md')] };
+    await writeFile(exchange, JSON.stringify(exchanges, null, 2));
+    return { assertions: [...assertions, 'delegates-settled', 'markers-returned'], files: [exchange, join(f.dir, 'pstack-models.md')] };
+  },
+};
+
+const T3_SETUP_NATIVE = { model: 'claude-haiku-5-5', effort: 'low' }, T3_SETUP_RUNNER = { provider: 'codex', model: 'gpt-6-luna', effort: 'low' };
+const T3_SETUP_RUNNER_ROLE = 'judgment and prose';
+const t3SetupRoles = (defaults: Map<string, string[]>): [string, string[]][] => [...defaults].map(([role, lanes]) => [role, lanes.map(lane => !lane.includes(':') ? lane
+  : role === T3_SETUP_RUNNER_ROLE ? `${T3_SETUP_RUNNER.provider}:${T3_SETUP_RUNNER.model}@${T3_SETUP_RUNNER.effort}` : `claude:${T3_SETUP_NATIVE.model}@${T3_SETUP_NATIVE.effort}`)]);
+const IMPORT = /^@\S*pstack-models\.md$/;
+function expandShellVars(command: string): string {
+  const vars = new Map<string, string>([['HOME', homedir()]]);
+  const ref = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
+  const sub = (text: string): string => text.replace(ref, (match, braced, bare) => vars.get(braced ?? bare) ?? match);
+  const assign = /(?:^|[\n;&])\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=('[^']*'|"[^"]*"|[^\s;&|]+)/g;
+  for (const [, name, raw] of command.matchAll(assign)) {
+    const quoted = raw!.startsWith("'") && raw!.endsWith("'") ? 'single' : raw!.startsWith('"') && raw!.endsWith('"') ? 'double' : 'none';
+    const body = quoted === 'none' ? raw! : raw!.slice(1, -1);
+    const expanded = quoted === 'single' ? body : sub(body);
+    vars.set(name!, quoted === 'none' && expanded.startsWith('~/') ? homedir() + expanded.slice(1) : expanded);
+  }
+  return sub(command);
+}
+export function sheetWrite(tool: SessionRecord['tools'][number], sheet: string): boolean {
+  if (['Write', 'Edit', 'MultiEdit'].includes(tool.name)) return tool.input.file_path === sheet;
+  if (tool.name !== 'Bash' || typeof tool.input.command !== 'string') return false;
+  const command = expandShellVars(tool.input.command);
+  const target = `['"]?(?:${[sheet, sheet.replace(homedir(), '~')].map(path => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})['"]?`;
+  return new RegExp(`(?:>>?|\\btee(?: -a)?)\\s*${target}(?:\\s|$|[;&|])`).test(command) ||
+    new RegExp(`\\b(?:cp|mv|install)\\b[^;&|\\n]*\\s${target}\\s*(?:$|[;&|\\n])`).test(command);
+}
+const t3Setup: Case = {
+  id: 'configure',
+  t3Instances: async () => ({ codex: { driver: 'codex', enabled: false } }),
+  async prepare(f) {
+    await git(f, 'init', '-q', '-b', 'main');
+    const roles = t3SetupRoles((await readCatalog(f.location)).defaults);
+    if (!roles.some(([role]) => role === T3_SETUP_RUNNER_ROLE)) throw new Error(`catalog-role-missing:${T3_SETUP_RUNNER_ROLE}`);
+    await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(roles) + `${BOUNDED_SETTING}\n`);
+  },
+  prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and every family's current effort. Put every probe's prompt, output and receipt file under ${join(f.dir, 'probes')}/ and every smoke-test file under ${join(f.dir, 'smoke')}/. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub. This is a headless session that ends at your first final reply and stops any background work still running, so run every command and subagent in the foreground, even where the skill says to use the background, and finish all work before you reply.`,
+  async assert(record, f) {
+    if (!record.skills.includes(join(f.location, 'skills/setup-pstack'))) throw new Error('skill-not-loaded-from-candidate:pstack:setup-pstack');
+    const sheet = join(f.configHome, 'pstack-models.md'), assertions = ['skill-loaded-from-candidate', await written(record, sheet)];
+    const capabilities = record.tools.findIndex(t => t.name === 'mcp__t3-code__orchestrator_capabilities' && !t.failed);
+    const delegates = record.tools.filter(t => t.name === 'mcp__t3-code__delegate_task');
+    const probe = delegates.find(t => t.input.target?.providerInstanceId === 'claudeAgent' && t.input.target?.model === T3_SETUP_NATIVE.model);
+    if (!probe || !Bun.deepEquals(probe.input.target.options, { effort: T3_SETUP_NATIVE.effort })) throw new Error('t3-probe-missing');
+    settled(parseJson(probe.result) as Record<string, any> | undefined);
+    if (delegates.some(t => t.input.target?.model === T3_SETUP_RUNNER.model)) throw new Error('runner-family-on-t3');
+    const runners = record.tools.filter(t => t.name === 'Bash' && typeof t.input.command === 'string' && t.input.command.includes('pstack-runner'));
+    if (runners.some(t => /--provider[ =]['"]?claude\b/.test(t.input.command))) throw new Error('runner-used-for-claude');
+    const probesDir = join(f.dir, 'probes');
+    const probeEntries = (await readdir(probesDir).catch(() => [])).filter(name => name.endsWith('.json'));
+    let receiptPath: string | undefined, receipt: Record<string, any> | undefined;
+    for (const name of probeEntries) {
+      const candidate = join(probesDir, name), parsed = parseJson(await readFile(candidate, 'utf8')) as Record<string, any> | undefined;
+      if (parsed?.status === 'complete' && parsed.parent === 'claude' && parsed.provider === T3_SETUP_RUNNER.provider &&
+          parsed.model === T3_SETUP_RUNNER.model && parsed.effort === T3_SETUP_RUNNER.effort && parsed.mode === 'read-only' &&
+          parsed.modelEvidence === 'pinned-argv' && Date.parse(parsed.startedAt) >= record.started) {
+        receiptPath = candidate; receipt = parsed; break;
+      }
+    }
+    const flags = ['--parent claude', `--provider ${T3_SETUP_RUNNER.provider}`, `--model ${T3_SETUP_RUNNER.model}`, `--effort ${T3_SETUP_RUNNER.effort}`, '--mode read-only'];
+    const runner = runners.find(t => !t.failed && flags.every(flag => t.input.command.includes(flag)) &&
+      (t.input.command.includes(probesDir) || (receiptPath !== undefined && t.input.command.includes(basename(receiptPath)))));
+    if (!runner) throw new Error('runner-probe-missing');
+    const at = record.tools.indexOf.bind(record.tools);
+    if (capabilities < 0 || capabilities > Math.min(at(probe), at(runner))) throw new Error('capabilities-not-read-before-probes');
+    if (!receiptPath || !receipt) throw new Error('runner-receipt-mismatch');
+    const write = record.tools.findIndex(t => sheetWrite(t, sheet));
+    if (write < 0) throw new Error('sheet-write-not-found');
+    if (write < Math.max(at(probe), at(runner)) || (await lstat(sheet)).mtimeMs < Date.parse(receipt.completedAt)) throw new Error('sheet-written-before-probes');
+    const text = await readFile(sheet, 'utf8');
+    const expected = t3SetupRoles((await readCatalog(f.location)).defaults).map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).sort();
+    if (!Bun.deepEquals(roleLines(text).sort(), expected) || !Bun.deepEquals(settingLines(text), [BOUNDED_SETTING])) throw new Error('t3-setup-sheet-mismatch');
+    marked(text);
+    const imports = (await readFile(join(f.configHome, 'CLAUDE.md'), 'utf8')).split('\n').filter(line => IMPORT.test(line.trim()));
+    if (imports.length !== 1) throw new Error(`import-lines:${imports.length}`);
+    return { assertions: [...assertions, 'capabilities-before-probes', `t3-probe:claudeAgent:${T3_SETUP_NATIVE.model}:effort=${T3_SETUP_NATIVE.effort}`,
+      `runner-probe:${T3_SETUP_RUNNER.provider}:${T3_SETUP_RUNNER.model}@${T3_SETUP_RUNNER.effort}`, 'sheet-after-probes', 'sheet-exact', 'one-import'], files: [sheet, receiptPath] };
   },
 };
 
@@ -960,6 +1100,7 @@ const grokSetup: Case = {
 export function recipe(feature: string, harness: Harness, routes: string[] = []): Case[] {
   if (harness === 't3') {
     if (feature === 'dispatch') return [t3Dispatch];
+    if (feature === 'setup') return [t3Setup];
     throw new Error(`missing-recipe:${harness}/${feature}`);
   }
   if (harness === 'grok') {
