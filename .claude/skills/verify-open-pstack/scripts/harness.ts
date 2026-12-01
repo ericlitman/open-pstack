@@ -3,7 +3,7 @@ import { copyFile, mkdir, open, readdir, readFile, realpath, stat, writeFile } f
 import { basename, join } from 'node:path';
 import { CLAUDE_TOOLS, recipe, type Fixture } from '../features/recipes.ts';
 import { requiredFeatures, requiredHarnesses } from './core.ts';
-import { command, grokHome, isolatedEnv, retainedFile, save, session, treeHash, type Command, type Session } from './io.ts';
+import { command, grokHome, isolatedEnv, retainedFile, save, session, sha256, treeHash, type Command, type Session } from './io.ts';
 import { doctor, t3Binary } from './doctor.ts';
 import { grokSession, parseGrok } from './grok.ts';
 import { assertCodexAuth, linkCodexAuth, linkMuseConfig, removeCodexHome, restoreSetup, snapshotSetup, type SetupSnapshot } from './isolation.ts';
@@ -12,6 +12,11 @@ import { publishable } from './verify.ts';
 import { REPO, type Driver, type Harness, type Installation, type Observation, type Receipt, type SessionRecord } from './types.ts';
 
 const T3_PARENT_MODEL = 'claude-sonnet-5-5';
+const T3_OPERATOR_SETTINGS = (): string => join(process.env.HOME!, '.t3/userdata/settings.json');
+export function t3Settings(location: string, instances: Record<string, unknown>): { providerInstances: Record<string, unknown> } {
+  return { providerInstances: { ...instances, claudeAgent: { driver: 'claudeAgent',
+    config: { launchArgs: `--plugin-dir '${location}' --settings '{"enabledPlugins":{"pstack@open-pstack":false}}'` } } } };
+}
 const setupFeature = (feature: string): boolean => feature === 'setup' || feature === 'skill-invocation:setup-pstack';
 export function launch(harness: Exclude<Harness, 't3' | 'grok'>, workspace: string, options: { cwd: string; addDirs: string[]; codexSandbox?: 'danger-full-access'; claudePermission?: 'bypassPermissions' }): string[] {
   const addDirs = options.addDirs.flatMap(dir => ['--add-dir', dir]);
@@ -150,11 +155,10 @@ export class MacDriver implements Driver {
     await copyFile(join(sessions, name), copy);
     return readFile(copy, 'utf8');
   }
-  private async t3Thread(location: string, project: string, base: string, env: Record<string, string>, prompt: string, out: { thread: string; stderr: string; transcript: string }): Promise<void> {
+  private async t3Thread(location: string, project: string, base: string, env: Record<string, string>, prompt: string, instances: Record<string, unknown>, out: { thread: string; stderr: string; transcript: string }): Promise<void> {
     const bin = await t3Binary();
     await mkdir(join(base, 'userdata'), { recursive: true, mode: 0o700 });
-    await writeFile(join(base, 'userdata/settings.json'), JSON.stringify({ providerInstances: { claudeAgent: { driver: 'claudeAgent',
-      config: { launchArgs: `--plugin-dir '${location}' --settings '{"enabledPlugins":{"pstack@open-pstack":false}}'` } } } }));
+    await writeFile(join(base, 'userdata/settings.json'), JSON.stringify(t3Settings(location, instances)));
     const listener = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } }), port = listener.port;
     listener.stop(true);
     const log = await open(join(base, 'serve.log'), 'wx', 0o600);
@@ -209,7 +213,11 @@ export class MacDriver implements Driver {
             let exitCode = 0, native: string[] = [];
             if (harness === 'grok') ({ exitCode, files: native } = await grokSession({ location: installation.location, tree: installation.treeHash, cwd, env, prompt: c.prompt(fixture),
               transcript: stdout, stderr, prefix: join(records, c.id) }));
-            else if (harness === 't3') await this.t3Thread(installation.location, cwd, join(home, 'server', `${slug}.${c.id}`), env, c.prompt(fixture), { thread, stderr, transcript: stdout });
+            else if (harness === 't3') {
+              const operatorSettings = sha256(await readFile(T3_OPERATOR_SETTINGS()));
+              await this.t3Thread(installation.location, cwd, join(home, 'server', `${slug}.${c.id}`), env, c.prompt(fixture), await c.t3Instances?.(fixture) ?? {}, { thread, stderr, transcript: stdout });
+              if (sha256(await readFile(T3_OPERATOR_SETTINGS())) !== operatorSettings) throw new Error(`${harness}/${feature}/${c.id}: t3-operator-settings-changed`);
+            }
             else exitCode = await this.record(launch(harness, workspace, { cwd, addDirs: cwd === dir ? [] : [dir], codexSandbox: c.codexSandbox, claudePermission: c.claudePermission }),
               { cwd, env, input: sessionInput(harness, c.prompt(fixture)), stdout, stderr });
             evidence.push(stdout, ...harness === 't3' ? [thread] : [], ...native, ...(await stat(stderr)).size ? [stderr] : []);
@@ -221,7 +229,7 @@ export class MacDriver implements Driver {
               record = harness === 'grok' ? parseGrok(text, exitCode, started, await readFile(join(records, `${c.id}.tool_definitions.json`), 'utf8'), await readFile(join(records, `${c.id}.chat_history.jsonl`), 'utf8')) : parseSession(harness, text, exitCode, started, rollout);
               result = await c.assert(record, fixture);
             } catch (error) { throw new Error(`${harness}/${feature}/${c.id}: ${error instanceof Error ? error.message : String(error)}`); }
-            assertions.push(...['exit-0', ...result.assertions].map(id => `${c.id}:${id}`));
+            assertions.push(...['exit-0', ...result.assertions, ...harness === 't3' ? ['t3-operator-settings-unchanged'] : []].map(id => `${c.id}:${id}`));
             for (const file of result.files) {
               const copy = join(records, `${c.id}.${basename(file)}`);
               await copyFile(file, copy); evidence.push(copy);

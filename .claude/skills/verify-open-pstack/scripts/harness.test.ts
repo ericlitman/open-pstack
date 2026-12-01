@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { doctor } from './doctor.ts';
 import { linkCodexAuth } from './isolation.ts';
-import { codexInstallation, launch, MacDriver, parseSession, verifyCodexEnabled } from './harness.ts';
+import { codexInstallation, launch, MacDriver, parseSession, t3Settings, verifyCodexEnabled } from './harness.ts';
 import { verifyProjectDoctor } from '../features/recipes.ts';
 import { newReceipt } from './core.ts';
 import { sourceDigest } from './provenance.ts';
@@ -63,6 +63,12 @@ describe('isolated harness boundaries', () => {
         if (value === undefined) delete process.env[name]; else process.env[name] = value;
       }
     }
+  });
+  test('T3 server settings keep the candidate Claude provider over any instance a case adds', () => {
+    const claudeAgent = { driver: 'claudeAgent', config: { launchArgs: `--plugin-dir '/c/plugins/pstack' --settings '{"enabledPlugins":{"pstack@open-pstack":false}}'` } };
+    expect(t3Settings('/c/plugins/pstack', {})).toEqual({ providerInstances: { claudeAgent } });
+    const muse_pool = { driver: 'muse', enabled: true, config: { binaryPath: '/bin/muse-t3' } }, codex = { driver: 'codex', enabled: false };
+    expect(t3Settings('/c/plugins/pstack', { muse_pool, codex, claudeAgent: { driver: 'claudeAgent' } })).toEqual({ providerInstances: { muse_pool, codex, claudeAgent } });
   });
   test('candidate environment requires the real operator identity', () => {
     const previous = { HOME: process.env.HOME, USER: process.env.USER, LOGNAME: process.env.LOGNAME };
