@@ -3,7 +3,7 @@
 Open Pstack lands on green: Mergify merges a ready PR to main once verify and exact-head live-gate pass and no review thread is unresolved, and a workflow resolves Unfret's own threads. A PR that touches `.github/` or the Mergify config also waits for Unfret, and workflow changes require operator queueing.
 This port applies the Cursor → Claude Code substitutions in skill bodies. Earlier drafts left them flagged; this revision resolves them. A later pass added a Codex build that shares the same skills; see [Codex port](#codex-port) below.
 
-## Unreleased
+## 1.22.0 syncs to Cursor pstack 0.15.50 and deepens T3 Code support
 
 **T3 instance and effort option from the snapshot (#311, #283).** On a T3 parent, a lane's T3 instance and effort option now come from `orchestrator_capabilities`, not from a fixed list. A candidate instance has the lane's `driverKind`, can run a child task, has no constraints, and lists the resolved model. The model's option named `effort`, `reasoningEffort` or `thought_level` must list the requested effort, and the request passes that option alone. The inherited instance wins when it qualifies, and otherwise the first qualifying instance in snapshot order does, so two enabled Antigravity pools no longer block a lane. Antigravity lanes pass the catalog model ID with `thought_level`, never the CLI model that carries the effort. Muse lanes now run on T3's `muse` driver, such as an enabled `muse_pool` beside a disabled `muse`, and never on the `codex` instance that also lists Muse models. An unregistered pair also runs on the T3 route.
 
@@ -23,7 +23,7 @@ This port applies the Cursor → Claude Code substitutions in skill bodies. Earl
 
 **Codex multi-agent V2 (#298).** From Glenn Oppegard's PR #299. The Codex docs enable native subagents with `[features.multi_agent_v2]`, show the optional `update_plan` tool, and check that the tool surface exposes `spawn_agent` before a native lane.
 
-**GPT-6.2 Sol and Astra (#301).** The `sol` family moves to `codex:gpt-6.2-sol` and `astra` to `codex:gpt-6.2-astra`, both with efforts `low` to `ultra` and a default of `xhigh`, measured with `codex debug models` on Codex CLI 0.172.0. `codex:gpt-6.1-sol` joins `codex:gpt-5.6-sol` as a kept predecessor of `sol`, and `codex:gpt-6-astra` becomes a kept predecessor of `astra`, so a sheet that names them still resolves and `/setup-pstack` proposes the current model at the same effort. The default roles that name Sol (bug-fix, perf-issue, hillclimb, and the Sol lane of the arena and architect panels and interrogate reviewers) move from `codex:gpt-6.1-sol@max` to `codex:gpt-6.2-sol@xhigh`.
+**GPT-6.2 Sol and Astra (#301).** The `sol` family moves to `codex:gpt-6.2-sol` and `astra` to `codex:gpt-6.2-astra`, both with efforts `low` to `ultra` and a default of `xhigh`, measured with `codex debug models` on Codex CLI 0.172.0. `codex:gpt-6.1-sol` joins `codex:gpt-5.6-sol` as a kept predecessor of `sol`, and `codex:gpt-6-astra` becomes a kept predecessor of `astra`, so a sheet that names them still resolves and `/setup-pstack` proposes the current model at the same effort. The default roles that name Sol (`bug-fix`, `perf-issue`, `hillclimb`, and `interrogate reviewers`) move to `codex:gpt-6.2-sol@xhigh`.
 
 **GPT-6.1 Terra (#305).** The catalog registers `codex:gpt-6.1-terra` as the optional `terra` family, with efforts `low` to `ultra` and a default of `xhigh`.
 
@@ -32,6 +32,10 @@ This port applies the Cursor → Claude Code substitutions in skill bodies. Earl
 **Muse Wonder Full 1.0 lanes (#291).** Started from LuneDevelops's PR #292. The catalog registers `muse:muse-wonder-full-1.0` as an optional family with efforts `low` to `max` and a default of `xhigh`, so `/setup-pstack` can place it in a role or panel. Muse lanes keep the external runner from every parent, and a Muse writer still needs `muse writer sandbox: full-access`. The Muse preflight also passes a signed-in `muse usage` that prints `No usage data (server_sent_no_usage)`, with the evidence `subscription-no-usage-data`; measured with Muse Code 1.4.14, that output proves the login, and the model call still checks the allowance. The Muse notes were rechecked with Muse Code 1.4.25, which also accepts `ultra` as an effort; the runner does not offer it.
 
 **DeepSeek Harness 0.2.2-rc.3 on Windows (#312).** Started from Minervaowl7's PR #300. On Windows, the DeepSeek Harness lane accepts dsh `0.2.2-rc.3` as well as `0.2.1-rc.2`; other hosts accept only `0.2.1-rc.2`. The contributor measured `0.2.2-rc.3` on Windows for the patch rows, the stored-login preflight, read-only and the bounded writer. The Windows sandbox mechanism and the escape matrix were measured only on macOS.
+
+**`watch-pr` external dependency cache and repositories with no CI (#293, #296).** Started from davidrobertson's PR #294. `watch-pr` installs its runtime dependencies into a per-user cache keyed by manifest and lockfile hash instead of inside the plugin directory, keeping Codex hook trust intact. A PR head with a `null` GraphQL check rollup settles as empty checks (`--status-only` reports `✅ no checks` immediately; watch mode confirms after one re-read) instead of retrying forever.
+
+**Claude runner sandbox detection and connection settings (#297, #304, #307).** External Claude `isolated-write` lanes whose Bash tool calls all fail at sandbox startup now exit `70` (`child-failed`) instead of recording `complete`. External Claude runner lanes forward `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (when unset in the process environment) and `apiKeyHelper` from `<config-home>/settings.json` without leaking values into receipts. Codex sandbox diagnostic tests now pass under `FORCE_COLOR=1`.
 
 ## 1.21.0 adds Grok as a parent harness
 

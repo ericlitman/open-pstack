@@ -10,9 +10,9 @@ open-pstack tracks [Cursor's pstack](https://github.com/cursor/plugins/tree/main
 | Path | `pstack/` |
 | Commit | `43fc4fd50d73f4f32cca95cf8563a4c7b24b80c9` |
 | Upstream version | `0.15.50` |
-| open-pstack version | `1.21.0` |
+| open-pstack version | `1.22.0` |
 
-The table above is the current Cursor sync point. The release after 1.21.0 imports this 0.15.50 sync. Open Pstack 1.17.0 to 1.21.0 tracked 0.15.36 at `2776ddd2355d6d6c8747d3964600f28daf62f049`. `README-UPSTREAM.md` preserves the upstream pstack README verbatim. `CHANGES.md` and `NOTICE.md` describe the adaptations and provenance.
+The table above is the current Cursor sync point. Open Pstack 1.22.0 tracks Cursor pstack 0.15.50 at `43fc4fd50d73f4f32cca95cf8563a4c7b24b80c9`. Open Pstack 1.17.0 to 1.21.0 tracked 0.15.36 at `2776ddd2355d6d6c8747d3964600f28daf62f049`. `README-UPSTREAM.md` preserves the upstream pstack README verbatim. `CHANGES.md` and `NOTICE.md` describe the adaptations and provenance.
 
 ## Upstream-only exclusions
 
