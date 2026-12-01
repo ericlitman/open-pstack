@@ -553,13 +553,13 @@ export class GhGitHubReader implements T.GitHubReader {
       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
       "commits.nodes"
     );
-    if (commits.length === 0) return { checks: [], endCursor: null };
+    if (commits.length === 0)
+      return { kind: "contexts", checks: [], endCursor: null };
     const commit = record(
       at(commits[commits.length - 1], ["commit"]),
       "commit"
     );
-    if (commit.statusCheckRollup === null)
-      return { checks: [], endCursor: null };
+    if (commit.statusCheckRollup === null) return { kind: "no-rollup" };
     const contexts = record(
       at(commit, ["statusCheckRollup", "contexts"]),
       "contexts"
@@ -574,7 +574,11 @@ export class GhGitHubReader implements T.GitHubReader {
       page.endCursor,
       "contexts.pageInfo.endCursor"
     );
-    return { checks, endCursor: page.hasNextPage && cursor ? cursor : null };
+    return {
+      kind: "contexts",
+      checks,
+      endCursor: page.hasNextPage && cursor ? cursor : null,
+    };
   }
   async reviewThreadPage(
     context: T.PrContext,
@@ -621,6 +625,7 @@ export async function resolveChecks(
   let after: string | null = null;
   do {
     const page = await reader.checkRollupPage(context, after);
+    if (page.kind === "no-rollup") return { source: "no-checks", checks: [] };
     checks.push(...page.checks);
     after = page.endCursor;
   } while (after !== null);
