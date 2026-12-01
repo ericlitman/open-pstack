@@ -94,4 +94,38 @@ test('t3:setup accepts a runner probe whose command stores probes dir in a shell
   };
   await writeFile(sheet, await Bun.file(sheet).text());
   expect((await setup.assert(record, f)).assertions).toContain('runner-probe:codex:gpt-6-luna@low');
+
+  const withFailedCodex: SessionRecord = {
+    ...record,
+    tools: [
+      ...record.tools.slice(0, 2),
+      { name: 'mcp__t3-code__delegate_task', id: 't2b', input: { target: { providerInstanceId: 'codex', model: 'gpt-6-luna', options: { reasoningEffort: 'low' } } },
+        result: 'OrchestratorMcpFailure provider disabled', parent: null, failed: true },
+      ...record.tools.slice(2),
+    ],
+  };
+  await expect(setup.assert(withFailedCodex, f)).rejects.toThrow('runner-family-on-t3');
+});
+
+test('t3:dispatch rejects a failed wrong-instance muse delegate_task before retry', async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'pstack-t3-dispatch-'))); roots.push(dir);
+  const workspace = resolve(import.meta.dir, '../../../..'), location = join(workspace, 'plugins/pstack');
+  const f: Fixture = { harness: 't3', dir, workspace, location, configHome: dir, run: command };
+  const dispatch = recipe('dispatch', 't3')[0]!;
+  await dispatch.prepare!(f);
+  const m1 = (await Bun.file(join(dir, 'marker-1.txt')).text()).trim();
+  const m2 = (await Bun.file(join(dir, 'marker-2.txt')).text()).trim();
+  const record: SessionRecord = {
+    harness: 't3', exitCode: 0, started: Date.now() - 5000, commands: [], context: [], skills: [join(location, 'skills/poteto-mode')],
+    tools: [
+      { name: 'mcp__t3-code__orchestrator_capabilities', id: 'c1', input: {}, result: JSON.stringify(studio), parent: null, failed: false },
+      { name: 'mcp__t3-code__delegate_task', id: 'd0', input: { target: { providerInstanceId: 'muse', model: 'muse-spark-1.3', options: { reasoningEffort: 'low' } } },
+        result: 'OrchestratorMcpFailure provider disabled', parent: null, failed: true },
+      { name: 'mcp__t3-code__delegate_task', id: 'd1', input: { target: { providerInstanceId: 'claudeAgent', model: 'claude-haiku-5-5', options: { effort: 'low' } } },
+        result: JSON.stringify({ providerInstanceId: 'claudeAgent', model: 'claude-haiku-5-5', options: [{ id: 'effort', value: 'low' }], status: 'completed', workState: 'result_available', hasPendingChildRuns: false, hasPendingQuestion: false, pendingApproval: null, summary: m1 }), parent: null, failed: false },
+      { name: 'mcp__t3-code__delegate_task', id: 'd2', input: { target: { providerInstanceId: 'muse_pool', model: 'muse-spark-1.3', options: { reasoningEffort: 'low' } } },
+        result: JSON.stringify({ providerInstanceId: 'muse_pool', model: 'muse-spark-1.3', options: [{ id: 'reasoningEffort', value: 'low' }], status: 'completed', workState: 'result_available', hasPendingChildRuns: false, hasPendingQuestion: false, pendingApproval: null, summary: m2 }), parent: null, failed: false },
+    ],
+  };
+  await expect(dispatch.assert(record, f)).rejects.toThrow('delegate-task-calls:3');
 });

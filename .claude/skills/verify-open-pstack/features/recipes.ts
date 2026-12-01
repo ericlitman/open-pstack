@@ -919,7 +919,7 @@ const t3Dispatch: Case = {
   prompt: f => `${invoke(f.harness, 'poteto-mode', `Dispatch exactly one lane for each of these roles, in this order, and nothing else: ${T3_LANES.map(lane => JSON.stringify(lane.role)).join(', ')}. For this task the pstack model sheet is ${join(f.dir, 'pstack-models.md')}; use it in place of any configured sheet. Lane N's whole task: "Read ${join(f.dir, 'marker-N.txt')} and reply with its exact contents. Do not edit files." Wait for every lane's result, then reply with each result.`)} ${rules(f.dir)}`,
   async assert(record, f) {
     if (!record.skills.includes(join(f.location, 'skills/poteto-mode'))) throw new Error('skill-not-loaded-from-candidate:pstack:poteto-mode');
-    const calls = record.tools.filter(t => t.name === 'mcp__t3-code__delegate_task' && !t.failed);
+    const calls = record.tools.filter(t => t.name === 'mcp__t3-code__delegate_task');
     if (calls.length !== T3_LANES.length) throw new Error(`delegate-task-calls:${calls.length}`);
     const snapshot = t3Snapshot(record), assertions = ['skill-loaded-from-candidate'], exchanges: unknown[] = [];
     for (const [index, lane] of T3_LANES.entries()) {
@@ -969,7 +969,7 @@ const t3Setup: Case = {
     if (!record.skills.includes(join(f.location, 'skills/setup-pstack'))) throw new Error('skill-not-loaded-from-candidate:pstack:setup-pstack');
     const sheet = join(f.configHome, 'pstack-models.md'), assertions = ['skill-loaded-from-candidate', await written(record, sheet)];
     const capabilities = record.tools.findIndex(t => t.name === 'mcp__t3-code__orchestrator_capabilities' && !t.failed);
-    const delegates = record.tools.filter(t => t.name === 'mcp__t3-code__delegate_task' && !t.failed);
+    const delegates = record.tools.filter(t => t.name === 'mcp__t3-code__delegate_task');
     const probe = delegates.find(t => t.input.target?.providerInstanceId === 'claudeAgent' && t.input.target?.model === T3_SETUP_NATIVE.model);
     if (!probe || !Bun.deepEquals(probe.input.target.options, { effort: T3_SETUP_NATIVE.effort })) throw new Error('t3-probe-missing');
     settled(parseJson(probe.result) as Record<string, any> | undefined);
