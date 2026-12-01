@@ -20,6 +20,7 @@ import { main } from "./cli.ts";
 import { type LaneRequest, REGISTRY, resolveLane } from "./registry/index.ts";
 import { access, type Lane, type ProviderAdapter } from "./registry/contract.ts";
 import { devin } from "./providers/devin.ts";
+import { measuredVersions } from "./providers/dsh.ts";
 import { opencode } from "./providers/opencode.ts";
 import { BASE_ALLOWLIST, BASE_PREFIXES } from "./providers/shared.ts";
 import type { ProviderId } from "./registry/family.ts";
@@ -2715,7 +2716,7 @@ process.exit(130);`);
     expect(existsSync(interrupted.outputPath)).toBe(false);
   });
 
-  it("refuses a dsh other than the measured version before the preflight", async () => {
+  it("refuses an unmeasured dsh version before the preflight", async () => {
     fakeDsh(TRANSPORT, OBSERVE, "0.3.0");
     const input = dshOptions("dsh-version");
     const result = await runLane(laneOf(input));
@@ -2724,7 +2725,7 @@ process.exit(130);`);
       status: "unavailable-cli",
       preflight: { status: "not-run" },
       error: {
-        message: "dsh 0.3.0 is not the measured 0.2.1-rc.2; the adapter must be re-measured before it runs this version",
+        message: `dsh 0.3.0 is outside the measured versions for ${process.platform} (${measuredVersions(process.platform).join(", ")}); the adapter must be re-measured before it runs this version`,
         evidence: "0.3.0",
       },
     });
