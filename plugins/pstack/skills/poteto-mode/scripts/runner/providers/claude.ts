@@ -1,5 +1,5 @@
 import { adapter, isRevision, type Lane, type ParseResult } from "../registry/contract.ts";
-import type { AccessMode } from "../types.ts";
+import { type AccessMode, evidence } from "../types.ts";
 import {
   effortArgs,
   exactOrSuffixed,
@@ -25,9 +25,11 @@ function tools(mode: AccessMode): string {
 }
 
 // Writers run Bash without prompts inside the OS sandbox, which confines writes to the cwd and a
-// per-user temp directory. The model cannot opt a command out, and Claude refuses to start when
-// the sandbox is unavailable. A linked worktree's shared git directory is otherwise writable, so
-// run.ts passes its literal path, which discoverSharedGitDir checked for glob characters.
+// per-user temp directory. The model cannot opt a command out. When the sandbox is unavailable,
+// Claude still exits 0 but every Bash call fails with an `apply-seccomp:` or `bwrap:` line, which
+// only the verbose event array exposes; parse reports that as child-failed. A linked worktree's
+// shared git directory is otherwise writable, so run.ts passes its literal path, which
+// discoverSharedGitDir checked for glob characters.
 function permissions(mode: AccessMode, sharedGitDir: string | null): string[] {
   if (mode === "read-only") return ["--permission-mode", "plan"];
   const sandbox = {
@@ -51,6 +53,45 @@ function loggedIn(stdout: string): boolean {
 function matches(lane: Lane, reported: string): boolean {
   const rolling = lane.family?.rolling ?? null;
   return rolling === null ? exactOrSuffixed(lane, reported) : isRevision(rolling, reported);
+}
+
+function blocks(event: JsonObject | null, type: string): JsonObject[] {
+  const content = object(event?.message)?.content;
+  if (!Array.isArray(content)) return [];
+  return content.map(object).filter((block): block is JsonObject => block?.type === type);
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map(object)
+    .map((block) => block?.type === "text" && typeof block.text === "string" ? block.text : "")
+    .join("\n");
+}
+
+const SANDBOX_START_FAILURE = /(?:^|\n)\s*((?:apply-seccomp|bwrap): [^\n]*)/;
+
+function sandboxStartFailure(events: readonly unknown[]): string | null {
+  const bashIds = new Set(
+    events
+      .map(object)
+      .filter((event) => event?.type === "assistant")
+      .flatMap((event) => blocks(event, "tool_use"))
+      .filter((block) => block.name === "Bash")
+      .map((block) => block.id)
+  );
+  const bashResults = events
+    .map(object)
+    .filter((event) => event?.type === "user")
+    .flatMap((event) => blocks(event, "tool_result"))
+    .filter((block) => bashIds.has(block.tool_use_id));
+  if (bashResults.length === 0 || bashResults.some((block) => block.is_error !== true)) return null;
+  for (const block of bashResults) {
+    const line = SANDBOX_START_FAILURE.exec(resultText(block.content))?.[1];
+    if (line !== undefined) return evidence(line);
+  }
+  return null;
 }
 
 function parse(stdout: string, lane: Lane): ParseResult {
@@ -77,16 +118,22 @@ function parse(stdout: string, lane: Lane): ParseResult {
   const text = nullableString(value.result);
   if (text === null) return malformed("claude result did not contain final text");
 
-  return {
-    kind: "complete",
-    text,
-    metadata: {
-      reportedModel: modelFromUsage(value.modelUsage, lane, matches),
-      sessionId: nullableString(value.session_id ?? value.sessionId),
-      usage: normalizedUsage(value.usage),
-      costUsd: finiteNumber(value.total_cost_usd) ?? null,
-    },
+  const metadata = {
+    reportedModel: modelFromUsage(value.modelUsage, lane, matches),
+    sessionId: nullableString(value.session_id ?? value.sessionId),
+    usage: normalizedUsage(value.usage),
+    costUsd: finiteNumber(value.total_cost_usd) ?? null,
   };
+  const sandboxFailure = Array.isArray(raw) ? sandboxStartFailure(raw) : null;
+  if (sandboxFailure !== null) {
+    return {
+      kind: "provider-failure",
+      status: "child-failed",
+      message: `claude could not start its Bash sandbox: ${sandboxFailure}`,
+      metadata,
+    };
+  }
+  return { kind: "complete", text, metadata };
 }
 
 export const claude = adapter({
@@ -122,6 +169,7 @@ export const claude = adapter({
       deniedTools(lane.access.mode),
       "--output-format",
       "json",
+      "--verbose",
     ],
   },
   parse: (run, lane) => parse(run.stdout, lane),
@@ -134,6 +182,8 @@ export const claude = adapter({
     name: "Claude Code CLI",
     hostPrerequisites: [],
     statePaths: ["the Claude config home (`CLAUDE_CONFIG_DIR`, else `~/.claude`)"],
-    notes: [],
+    notes: [
+      "`--verbose` makes Claude emit its event array, so the runner reports `child-failed` when every Bash call fails to start its sandbox (`apply-seccomp:` or `bwrap:`).",
+    ],
   },
 });

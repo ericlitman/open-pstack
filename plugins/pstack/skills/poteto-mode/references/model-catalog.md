@@ -86,6 +86,7 @@ The runner refuses an access mode outside a provider's Access modes cell before 
 - Host prerequisites: none.
 - State paths: the Claude config home (`CLAUDE_CONFIG_DIR`, else `~/.claude`).
 - Child environment: read-only: inherited; isolated-write: inherited without `GIT_*`.
+- `--verbose` makes Claude emit its event array, so the runner reports `child-failed` when every Bash call fails to start its sandbox (`apply-seccomp:` or `bwrap:`).
 
 ### codex: Codex CLI
 

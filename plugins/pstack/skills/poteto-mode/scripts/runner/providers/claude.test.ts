@@ -11,7 +11,18 @@ const lane = (request: Partial<LaneRequest> = {}) =>
   testLane({ provider: "claude", model: "fable", ...request });
 const argv = (request: Partial<LaneRequest> = {}, sharedGitDir: string | null = null) =>
   claude.launch.argv(lane(request), { sharedGitDir, providerSidecar: null });
-const parse = (stdout: string) => claude.parse({ exitCode: 0, stdout, stderr: "", sidecar: null }, lane());
+const parse = (stdout: string, request: Partial<LaneRequest> = {}) =>
+  claude.parse({ exitCode: 0, stdout, stderr: "", sidecar: null }, lane(request));
+
+const seccomp = "apply-seccomp: failed to apply seccomp filter: Operation not permitted";
+const toolUse = (id: string, name = "Bash") =>
+  ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input: {} }] } });
+const toolResult = (id: string, content: unknown, isError = true) =>
+  ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] } });
+const terminal = {
+  type: "result", is_error: false, result: "I could not run commands.",
+  session_id: "s1", modelUsage: { "claude-fable-9-9": {} },
+};
 
 describe("claude launch", () => {
   it("passes Claude model, effort, permissions, and no-recursion controls", () => {
@@ -37,6 +48,7 @@ describe("claude launch", () => {
       "Agent,Task,WebSearch,WebFetch,Edit,Write,NotebookEdit",
       "--output-format",
       "json",
+      "--verbose",
     ]);
     expect(args).not.toContain("bypassPermissions");
   });
@@ -174,6 +186,56 @@ describe("claude parse", () => {
       },
     }))).toMatchObject({ metadata: { reportedModel: "claude-fable-9-9" } });
   });
+});
+
+describe("claude Bash sandbox startup failure", () => {
+  const sandboxFailed = (line: string) => ({
+    kind: "provider-failure",
+    status: "child-failed",
+    message: `claude could not start its Bash sandbox: ${line}`,
+    metadata: { reportedModel: "claude-fable-9-9", sessionId: "s1" },
+  });
+  const bwrap = "bwrap: No permissions to create new namespace";
+
+  for (const { name, events, mode, expected } of [
+    {
+      name: "apply-seccomp string content",
+      events: [toolUse("b1"), toolResult("b1", `Exit code 1\n${seccomp}`)],
+      expected: sandboxFailed(seccomp),
+    },
+    {
+      name: "bwrap text-block content",
+      events: [toolUse("b1"), toolResult("b1", [{ type: "text", text: `  ${bwrap}\nmore` }])],
+      expected: sandboxFailed(bwrap),
+    },
+    {
+      name: "read-only lane",
+      events: [toolUse("b1"), toolResult("b1", seccomp)],
+      mode: "read-only" as const,
+      expected: sandboxFailed(seccomp),
+    },
+    {
+      name: "mixed success and failure",
+      events: [toolUse("b1"), toolResult("b1", seccomp), toolUse("b2"), toolResult("b2", "ok", false)],
+      expected: { kind: "complete" },
+    },
+    {
+      name: "ordinary Bash error",
+      events: [toolUse("b1"), toolResult("b1", "Exit code 2\nls: missing: No such file or directory")],
+      expected: { kind: "complete" },
+    },
+    { name: "no tool calls", events: [], expected: { kind: "complete" } },
+    {
+      name: "non-Bash tool error",
+      events: [toolUse("r1", "Read"), toolResult("r1", bwrap)],
+      expected: { kind: "complete" },
+    },
+  ]) {
+    it(`classifies ${name}`, () => {
+      expect(parse(JSON.stringify([...events, terminal]), { mode: mode ?? "isolated-write" }))
+        .toMatchObject(expected);
+    });
+  }
 });
 
 describe("claude model proof", () => {

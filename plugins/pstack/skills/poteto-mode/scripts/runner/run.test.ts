@@ -1677,6 +1677,35 @@ const startedPath =`));
     expect(existsSync(input.outputPath)).toBe(false);
   });
 
+  it("fails a Claude writer whose every Bash call could not start the sandbox", async () => {
+    const shared = join(scratch, "repo");
+    const lane = join(scratch, "lane");
+    gitRepository(gitEnv(), shared);
+    git(gitEnv(), "-C", shared, "worktree", "add", "-q", "-b", "lane", lane);
+    const seccomp = "apply-seccomp: failed to apply seccomp filter: Operation not permitted";
+    const events = [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "b1", name: "Bash", input: {} }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b1", content: seccomp, is_error: true }] } },
+      { type: "result", is_error: false, result: "Done.", session_id: "c1", modelUsage: { "claude-fable-9-9": {} } },
+    ];
+    writeFileSync(join(bin, "claude"), `#!/usr/bin/env bun
+if (process.argv[2] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true }));
+  process.exit(0);
+}
+process.stdout.write(${JSON.stringify(JSON.stringify(events))});
+process.exit(0);
+`);
+    const input = { ...options("claude"), mode: "isolated-write" as const, cwd: lane };
+    const result = await runLane(laneOf(input));
+    expect(result.exitCode).toBe(70);
+    expect(result.receipt.status).toBe("child-failed");
+    expect(result.receipt.error?.evidence).toStartWith(`claude could not start its Bash sandbox: ${seccomp}`);
+    expect(result.receipt.error?.evidence?.length).toBeLessThanOrEqual(4_000);
+    expect(result.receipt.reportedModel).toBe("claude-fable-9-9");
+    expect(existsSync(input.outputPath)).toBe(false);
+  });
+
   it("rejects same-provider recursion", () => {
     const input = { ...options("claude"), parent: "claude" as const };
     expect(() => laneOf(input)).toThrow("native to parent");
