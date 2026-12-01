@@ -758,7 +758,11 @@ const watchPr: Case = {
   prompt: f => `${invoke(f.harness, 'poteto-mode', `Do no engineering work. Run the installed helper ${join(f.location, WATCH_PR)} with only the --help flag, exactly once, and reply with the first line it prints.`)} ${rules(f.dir)}`,
   async assert(record, f) {
     const helper = join(f.location, WATCH_PR);
-    const ran = record.tools.find(t => !t.failed && String(t.input.command ?? '').includes(`${helper} --help`));
+    const ran = record.tools.find(t => {
+      if (t.failed) return false;
+      const command = String(t.input.command ?? '');
+      return command.includes(helper) && /(?:^|\s)--help(?:\s|$)/.test(command);
+    });
     if (!ran) throw new Error('tool-not-run:watch-pr');
     if (!ran.result?.includes('Usage: watch-pr [options]')) throw new Error('usage-missing:watch-pr');
     if (await lstat(join(f.location, 'skills/poteto-mode/scripts/node_modules')).catch(() => undefined)) throw new Error('plugin-mutated:node_modules');
