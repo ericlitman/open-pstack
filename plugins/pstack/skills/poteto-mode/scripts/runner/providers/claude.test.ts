@@ -1,4 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { access } from "../registry/contract.ts";
 import type { LaneRequest } from "../registry/index.ts";
 import { adapterSuite, testLane } from "./adapter-suite.ts";
@@ -9,8 +12,17 @@ adapterSuite(claude);
 
 const lane = (request: Partial<LaneRequest> = {}) =>
   testLane({ provider: "claude", model: "fable", ...request });
-const argv = (request: Partial<LaneRequest> = {}, sharedGitDir: string | null = null) =>
-  claude.launch.argv(lane(request), { sharedGitDir, providerSidecar: null });
+const argv = (
+  request: Partial<LaneRequest> = {},
+  sharedGitDir: string | null = null,
+  sourceEnv?: NodeJS.ProcessEnv
+) => claude.launch.argv(lane(request), {
+  sharedGitDir,
+  providerSidecar: null,
+  hostConfig: sourceEnv === undefined ? undefined : claude.hostConfig?.(sourceEnv),
+});
+const launchSettings = (args: readonly string[]): unknown =>
+  JSON.parse(args[args.indexOf("--settings") + 1] ?? "");
 const parse = (stdout: string, request: Partial<LaneRequest> = {}) =>
   claude.parse({ exitCode: 0, stdout, stderr: "", sidecar: null }, lane(request));
 
@@ -72,14 +84,11 @@ describe("claude launch", () => {
       allowUnsandboxedCommands: false,
       failIfUnavailable: true,
     };
-    const settings = (args: readonly string[]): unknown =>
-      JSON.parse(args[args.indexOf("--settings") + 1] ?? "");
-
-    expect(settings(argv(writer))).toEqual({ sandbox });
-    expect(settings(argv(writer, "/repo/.git"))).toEqual({
+    expect(launchSettings(argv(writer))).toEqual({ sandbox });
+    expect(launchSettings(argv(writer, "/repo/.git"))).toEqual({
       sandbox: { ...sandbox, filesystem: { denyWrite: ["/repo/.git"] } },
     });
-    expect(settings(argv(writer, "/srv/my repo/.git"))).toEqual({
+    expect(launchSettings(argv(writer, "/srv/my repo/.git"))).toEqual({
       sandbox: { ...sandbox, filesystem: { denyWrite: ["/srv/my repo/.git"] } },
     });
 
@@ -96,6 +105,63 @@ describe("claude launch", () => {
   it("covers low, medium, and high", () => {
     for (const effort of ["low", "medium", "high"] as const) {
       expect(argv({ effort })).toEqual(expect.arrayContaining(["--effort", effort]));
+    }
+  });
+});
+
+describe("claude launch authentication", () => {
+  const apiKeyHelper = "/example/claude-auth";
+  let configDir: string;
+  let sourceEnv: NodeJS.ProcessEnv;
+
+  beforeEach(() => {
+    configDir = mkdtempSync(join(tmpdir(), "pstack-claude-settings-"));
+    sourceEnv = { CLAUDE_CONFIG_DIR: configDir };
+  });
+  afterEach(() => rmSync(configDir, { recursive: true }));
+
+  function writeSettings(settings: object): void {
+    writeFileSync(join(configDir, "settings.json"), JSON.stringify(settings));
+  }
+
+  it("passes the helper to a read-only child through inline settings", () => {
+    writeSettings({ apiKeyHelper, env: { ANTHROPIC_BASE_URL: "https://gateway.example" } });
+    expect(launchSettings(argv({}, null, sourceEnv))).toEqual({ apiKeyHelper });
+  });
+
+  it("merges helper and sandbox into one inline settings object for a writer", () => {
+    writeSettings({ apiKeyHelper });
+    const writer = { mode: "isolated-write" };
+    const args = argv(writer, "/repo/.git", sourceEnv);
+    expect(args.filter((arg) => arg === "--settings")).toHaveLength(1);
+    expect(launchSettings(args)).toEqual({
+      apiKeyHelper,
+      sandbox: {
+        enabled: true,
+        autoAllowBashIfSandboxed: true,
+        allowUnsandboxedCommands: false,
+        failIfUnavailable: true,
+        filesystem: { denyWrite: ["/repo/.git"] },
+      },
+    });
+  });
+
+  for (const key of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) {
+    it(`omits the helper when ${key} is set in the source or settings env`, () => {
+      writeSettings({ apiKeyHelper });
+      expect(argv({}, null, { ...sourceEnv, [key]: "source-auth" })).toEqual(argv());
+      writeSettings({ apiKeyHelper, env: { [key]: "settings-auth" } });
+      expect(argv({}, null, sourceEnv)).toEqual(argv());
+    });
+  }
+
+  it("keeps the existing argv without a settings file or a non-empty string helper", () => {
+    const writer = { mode: "isolated-write" };
+    expect(argv({}, null, sourceEnv)).toEqual(argv());
+    for (const apiKeyHelper of [undefined, "", 42]) {
+      writeSettings({ apiKeyHelper });
+      expect(argv({}, null, sourceEnv)).toEqual(argv());
+      expect(argv(writer, null, sourceEnv)).toEqual(argv(writer));
     }
   });
 });

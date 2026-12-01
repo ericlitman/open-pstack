@@ -2150,7 +2150,7 @@ describe("childEnvironment", () => {
   });
 });
 
-describe("Claude settings connection fallback", () => {
+describe("Claude settings fallback", () => {
   const BASE_URL = "https://gateway.example";
   const TOKEN = "sk-settings-token-123";
   const claudeLane = () => laneOf({ ...options("claude"), mode: "read-only" });
@@ -2165,9 +2165,11 @@ describe("Claude settings connection fallback", () => {
     saved = {
       ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
       ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN,
+      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     };
     delete process.env.ANTHROPIC_BASE_URL;
     delete process.env.ANTHROPIC_AUTH_TOKEN;
+    delete process.env.ANTHROPIC_API_KEY;
   });
 
   afterEach(() => {
@@ -2296,6 +2298,31 @@ console.log(JSON.stringify({ result: "CLAUDE_OK", modelUsage: { "claude-fable-9-
     expect(readFileSync(input.receiptPath, "utf8")).not.toContain(TOKEN);
     expect(existsSync(preflightStarted)).toBe(false);
     expect(existsSync(input.outputPath)).toBe(false);
+  });
+
+  it("launches a Claude model with the settings helper and omits its command from the receipt", async () => {
+    const apiKeyHelper = "/example/claude-auth";
+    writeSettings(process.env.CLAUDE_CONFIG_DIR!, JSON.stringify({
+      apiKeyHelper, env: { ANTHROPIC_BASE_URL: BASE_URL },
+    }));
+    const executable = join(bin, "claude");
+    writeFileSync(executable, `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+if (args[0] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true }));
+  process.exit(0);
+}
+const settings = JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}");
+if (settings.apiKeyHelper !== ${JSON.stringify(apiKeyHelper)} ||
+    process.env.ANTHROPIC_BASE_URL !== ${JSON.stringify(BASE_URL)}) process.exit(1);
+console.log(JSON.stringify([{ type: "result", result: "CLAUDE_OK", modelUsage: { "claude-fable-9-9": {} } }]));
+`);
+    const input = options("claude");
+    const result = await runLane(laneOf(input));
+    expect(result.exitCode).toBe(0);
+    expect(result.receipt).toMatchObject({ status: "complete", modelVerified: true });
+    expect(result.receipt.argv).toContain(JSON.stringify({ apiKeyHelper: "[redacted]" }));
+    expect(readFileSync(input.receiptPath, "utf8")).not.toContain(apiKeyHelper);
   });
 });
 

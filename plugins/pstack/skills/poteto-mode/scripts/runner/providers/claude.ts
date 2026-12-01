@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { adapter, isRevision, type Lane, type ParseResult } from "../registry/contract.ts";
+import { adapter, isRevision, type Lane, type LaunchHostConfig, type ParseResult } from "../registry/contract.ts";
 import { type AccessMode, evidence } from "../types.ts";
 import {
   effortArgs,
@@ -32,16 +32,34 @@ function tools(mode: AccessMode): string {
 // only the verbose event array exposes; parse reports that as child-failed. A linked worktree's
 // shared git directory is otherwise writable, so run.ts passes its literal path, which
 // discoverSharedGitDir checked for glob characters.
-function permissions(mode: AccessMode, sharedGitDir: string | null): string[] {
-  if (mode === "read-only") return ["--permission-mode", "plan"];
-  const sandbox = {
+function permissions(
+  mode: AccessMode,
+  sharedGitDir: string | null,
+  settings: LaunchHostConfig["settings"] = {}
+): string[] {
+  const sandbox = mode === "read-only" ? undefined : {
     enabled: true,
     autoAllowBashIfSandboxed: true,
     allowUnsandboxedCommands: false,
     failIfUnavailable: true,
     ...(sharedGitDir === null ? {} : { filesystem: { denyWrite: [sharedGitDir] } }),
   };
-  return ["--permission-mode", "acceptEdits", "--settings", JSON.stringify({ sandbox })];
+  const args = ["--permission-mode", mode === "read-only" ? "plan" : "acceptEdits"];
+  if (sandbox !== undefined || Object.keys(settings).length > 0) {
+    args.push("--settings", JSON.stringify({ sandbox, ...settings }));
+  }
+  return args;
+}
+
+function receiptArgv(argv: readonly string[]): readonly string[] {
+  const settingsIndex = argv.indexOf("--settings", argv.indexOf("--model") + 2) + 1;
+  const raw = argv[settingsIndex];
+  if (settingsIndex === 0 || raw === undefined) return argv;
+  const settings = object(JSON.parse(raw));
+  if (settings?.apiKeyHelper === undefined) return argv;
+  return argv.map((arg, index) => index === settingsIndex
+    ? JSON.stringify({ ...settings, apiKeyHelper: "[redacted]" })
+    : arg);
 }
 
 function loggedIn(stdout: string): boolean {
@@ -139,40 +157,53 @@ function parse(stdout: string, lane: Lane): ParseResult {
 }
 
 const CONNECTION_KEYS = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"] as const;
+const AUTH_KEYS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
 
 function configHome(source: NodeJS.ProcessEnv): string | null {
   if (source.CLAUDE_CONFIG_DIR) return source.CLAUDE_CONFIG_DIR;
   return source.HOME ? join(source.HOME, ".claude") : null;
 }
 
-// `--setting-sources project` keeps Claude from applying the user settings' `env`, so a gateway
-// configured only there would not reach the child.
-function connectionDefaults(source: NodeJS.ProcessEnv): Record<string, string> {
-  if (CONNECTION_KEYS.some((key) => source[key] !== undefined)) return {};
+function readClaudeSettings(source: NodeJS.ProcessEnv): JsonObject | null {
   const home = configHome(source);
-  if (home === null) return {};
+  if (home === null) return null;
   const path = join(home, "settings.json");
   let text: string;
   try {
     text = readFileSync(path, "utf8");
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return {};
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code === "ENOENT") return null;
     throw new Error(`could not read Claude settings ${path}: ${code}`);
   }
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    return object(JSON.parse(text));
   } catch {
     throw new Error(`Claude settings ${path} are not valid JSON`);
   }
-  const env = object(object(parsed)?.env);
+}
+
+function connectionDefaults(env: JsonObject | null): Record<string, string> {
   return Object.fromEntries(
     CONNECTION_KEYS.flatMap((key) => {
-      const value = env?.[key];
-      return typeof value === "string" && value.length > 0 ? [[key, value]] : [];
+      const value = nullableString(env?.[key]);
+      return value === null ? [] : [[key, value]];
     })
   );
+}
+
+// `--setting-sources project` excludes the user settings, including gateway configuration.
+function hostConfig(source: NodeJS.ProcessEnv): LaunchHostConfig {
+  const useConnectionDefaults = !CONNECTION_KEYS.some((key) => source[key] !== undefined);
+  const hasSourceAuth = AUTH_KEYS.some((key) => source[key] !== undefined);
+  const config = useConnectionDefaults || !hasSourceAuth ? readClaudeSettings(source) : null;
+  const env = object(config?.env);
+  const hasSettingsAuth = AUTH_KEYS.some((key) => nullableString(env?.[key]) !== null);
+  const apiKeyHelper = hasSourceAuth || hasSettingsAuth ? null : nullableString(config?.apiKeyHelper);
+  return {
+    environmentDefaults: useConnectionDefaults ? connectionDefaults(env) : {},
+    settings: apiKeyHelper === null ? {} : { apiKeyHelper },
+  };
 }
 
 export const claude = adapter({
@@ -196,7 +227,7 @@ export const claude = adapter({
       "--model",
       lane.model,
       ...effortArgs(lane, ["--effort", lane.effort]),
-      ...permissions(lane.access.mode, facts.sharedGitDir),
+      ...permissions(lane.access.mode, facts.sharedGitDir, facts.hostConfig?.settings),
       "--setting-sources",
       "project",
       "--strict-mcp-config",
@@ -210,6 +241,7 @@ export const claude = adapter({
       "json",
       "--verbose",
     ],
+    receiptArgv,
   },
   parse: (run, lane) => parse(run.stdout, lane),
   proof: { report: "required", matches },
@@ -217,7 +249,7 @@ export const claude = adapter({
     kind: "inherit",
     dropPrefixes: access.mode === "isolated-write" ? ["GIT_"] : [],
   }),
-  environmentDefaults: connectionDefaults,
+  hostConfig,
   docs: {
     name: "Claude Code CLI",
     hostPrerequisites: [],
@@ -225,6 +257,7 @@ export const claude = adapter({
     notes: [
       "`--verbose` makes Claude emit its event array, so the runner reports `child-failed` when every Bash call fails to start its sandbox (`apply-seccomp:` or `bwrap:`).",
       "When neither `ANTHROPIC_BASE_URL` nor `ANTHROPIC_AUTH_TOKEN` is set, the runner passes the child those two keys from the `env` of `settings.json` in the Claude config home.",
+      "The runner also forwards `apiKeyHelper` from those settings when neither the environment nor settings `env` supplies `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`.",
     ],
   },
 });
