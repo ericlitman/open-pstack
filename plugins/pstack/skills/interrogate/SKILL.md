@@ -21,7 +21,7 @@ A provider whose route has no `isolated-write` mode is a named dropout, and so i
 
 In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:
 
-> Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Keep repros in your own worktree. Report each finding with a title, the exact command, the output it printed, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. No findings is a valid result.
+> Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Keep repros in your own worktree. Report each finding with a title, the exact command, the output it printed, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. List each command you ran and its output, even with no findings. No findings is a valid result.
 
 ## Verify
 
@@ -32,6 +32,6 @@ Skip arena Phases C, D, and E. Adversaries find different failures, so the verdi
 ## Output
 
 - **Intent**: the restatement.
-- **Adversaries**: each adversary's descriptor, or its named dropout and the reason.
+- **Adversaries**: each adversary's descriptor, or its named dropout and the reason. An adversary whose report quotes no command it ran is a named dropout (no command run), not a completed adversary with no findings.
 - **Findings**: for each verified finding, the command, its output, how it breaks the intent, and the adversaries that found it. Say "no verified findings" when none survive. When no adversary completed, say the coverage is incomplete instead.
 - **Dropped**: for each adversary, the count of dropped findings and why.

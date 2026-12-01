@@ -75,23 +75,26 @@ describe("registry data", () => {
     }
   });
 
-  it("keeps the solo code roles on Sol and every panel on Opus, Sol and Grok", () => {
-    const lanes = (role: string) => REGISTRY.roleDefaults.find((entry) => entry.role === role)?.lanes;
-    for (const role of ["bug-fix", "perf-issue", "hillclimb"]) expect([role, lanes(role)]).toEqual([role, ["sol"]]);
-    for (const role of ["arena runners", "arena cross-judge pool", "architect runners", "interrogate reviewers"]) {
-      expect([role, lanes(role)]).toEqual([role, ["opus", "sol", "grok"]]);
-    }
-    for (const role of ["why investigators, synthesizer", "reflect tooling, judgment, divergent, synthesizer"]) {
-      expect([role, lanes(role)]).toEqual([role, ["inherit-parent"]]);
-    }
+  it("keeps the nine role defaults in lane order", () => {
+    expect(REGISTRY.roleDefaults.map((entry) => [entry.role, entry.lanes])).toEqual([
+      ["feature, refactoring", ["opus"]],
+      ["bug-fix", ["sol"]],
+      ["perf-issue", ["sol"]],
+      ["hillclimb", ["sol"]],
+      ["judgment and prose", ["gemini-4-neon"]],
+      ["arena runners", ["gemini-4-neon", "astra", "fable"]],
+      ["arena cross-judge pool", ["gemini-4-neon", "fable", "astra"]],
+      ["swarm workers", ["opus"]],
+      ["interrogate reviewers", ["sol", "gemini-4-neon", "opus"]],
+    ]);
   });
 
   it("keeps the default efforts, the Claude rolling aliases, and ultra on Sol, Astra and Terra", () => {
     expect(REGISTRY.families.map((entry) => [entry.name, entry.defaultEffort])).toEqual([
-      ["fable", "max"],
+      ["fable", "medium"],
       ["sol", "xhigh"],
       ["grok", "xhigh"],
-      ["opus", "max"],
+      ["opus", "high"],
       ["luna", "max"],
       ["astra", "xhigh"],
       ["sonnet", "max"],
@@ -303,11 +306,9 @@ describe("hand-written dispatch and setup rules", () => {
       .flatMap(([, roles]) => roles);
     expect(new Set(writers)).toEqual(new Set(["feature, refactoring", "bug-fix", "perf-issue", "hillclimb"]));
     const rule = section(setup, "### 3. Parse per-family efforts", "### 4. Collect one requested effort per family");
-    expect(rule).toContain("Lanes for these roles write files: `feature, refactoring`, `bug-fix`, `perf-issue`, and `hillclimb`, whose playbooks delegate with `isolated-write`; `hardest tasks`, which takes the hardest code changes; and `arena runners`, `architect runners`, `interrogate reviewers` and `swarm workers`, which write to their own worktrees or output directories.");
-    expect(readFileSync(join(PLUGIN_ROOT, "skills/poteto-mode/SKILL.md"), "utf8")).toContain("the hardest changes read `hardest tasks`");
+    expect(rule).toContain("Lanes for these roles write files: `feature, refactoring`, `bug-fix`, `perf-issue`, and `hillclimb`, whose playbooks delegate with `isolated-write`; and `arena runners`, `interrogate reviewers` and `swarm workers`, which write to their own worktrees or output directories.");
     expect(readFileSync(join(PLUGIN_ROOT, "skills/arena/SKILL.md"), "utf8")).toContain("Give each candidate its own output location (a git worktree");
     expect(readFileSync(join(PLUGIN_ROOT, "skills/swarm/SKILL.md"), "utf8")).toContain("in the worker's own worktree");
-    expect(readFileSync(join(PLUGIN_ROOT, "skills/architect/SKILL.md"), "utf8")).toContain("Take the runners from `architect runners` in the current harness's pstack model sheet, in place of Arena's `arena runners`.");
     expect(rule).toContain("or lists only `isolated-write-full-access` while its setting line from step 2 is missing or says `bounded`. Name the role and the provider, and say why.");
     expect(rule).toContain("The runner refuses that provider's writer lane before launch");
     const kinds = Object.fromEntries(REGISTRY.adapters.map((adapter) => [adapter.id, adapter.launch.supports.join(", ")]));
@@ -363,11 +364,9 @@ const REPO_ROOT = join(PLUGIN_ROOT, "../..");
 const ROLE_DEFAULTS = "model-catalog.md#role-defaults";
 const ROLE_POINTERS: Record<string, readonly string[]> = {
   "skills/arena/SKILL.md": ["arena runners", "arena cross-judge pool"],
-  "skills/architect/SKILL.md": ["architect runners"],
-  "skills/how/SKILL.md": ["how explorer", "how explainer"],
   "skills/interrogate/SKILL.md": ["interrogate reviewers"],
   "skills/swarm/SKILL.md": ["swarm workers"],
-  "skills/poteto-mode/SKILL.md": ["feature, refactoring", "bug-fix", "perf-issue", "hillclimb", "hardest tasks", "judgment and prose"],
+  "skills/poteto-mode/SKILL.md": ["feature, refactoring", "bug-fix", "perf-issue", "hillclimb", "judgment and prose", "swarm workers"],
   "skills/poteto-mode/playbooks/bug-fix.md": ["bug-fix"],
   "skills/poteto-mode/playbooks/feature.md": ["feature, refactoring"],
   "skills/poteto-mode/playbooks/hillclimb.md": ["hillclimb"],

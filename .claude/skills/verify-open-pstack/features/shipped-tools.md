@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-`watch-pr` observations, `check-plan` verdict boundaries, read-only worktree audit, `statechart` charts and reports, and `show-me-your-work` logging. Exercise every tool and branch touched by selected paths; shared package changes select all tools.
+`watch-pr` observations, read-only worktree audit, `statechart` charts and reports, and `show-me-your-work` logging. Exercise every tool and branch touched by selected paths; shared package changes select all tools.
 
 ## How to get to it (user POV)
 
@@ -24,4 +24,4 @@ The `shipped-tools` recipe in `recipes.ts` has the installed `show-me-your-work`
 
 The `shipped-tools:watch-pr` recipe runs two cases in the same installation. `watch-pr` first removes the run's tool cache under `$XDG_CACHE_HOME/open-pstack/poteto-mode-tools/`, then has the installed `poteto-mode` parent run the installed `watch-pr --help`, with Codex's full-access sandbox so `bun install` can reach the registry. It asserts the command ran from the installed plugin and printed its usage, that the installed `skills/poteto-mode/scripts/node_modules` does not exist, and that the cache holds exactly one entry with Commander and without TypeScript. `startup` then runs the `hook:startup` check in that installation, so a plugin tree the bootstrap changed would fail the next session's hook.
 
-`check-plan`, the worktree audit, and `statechart` have no case yet.
+The worktree audit and `statechart` have no case yet.

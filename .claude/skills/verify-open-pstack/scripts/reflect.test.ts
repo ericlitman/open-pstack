@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { recipe, type Case, type Fixture } from '../features/recipes.ts';
 import { command } from './io.ts';
 import { parseSession } from './harness.ts';
@@ -200,4 +200,8 @@ test('Codex requires a completed resolver command in the native stream and rejec
     await expect(c.assert(parseSession('codex', JSON.stringify(event), 0, record.started, rollout), f)).rejects.toThrow('reflect-resolver-not-run');
   }
   await c.assert(parseSession('codex', JSON.stringify({ type: 'item.completed', item: item(0) }), 0, record.started, rollout), f);
+  const rel = relative(f.dir, await realpath(join(f.location, 'skills/poteto-mode/scripts/resolve-codex-transcript')));
+  const withCmd = (cmd: string) => parseSession('codex', JSON.stringify({ type: 'item.completed', item: { ...item(0), command: cmd } }), 0, record.started, rollout);
+  await c.assert(withCmd(`/bin/zsh -lc 'CODEX_HOME="$PWD/transcript-home" "$PWD/${rel}" ${chat}'`), f);
+  await expect(c.assert(withCmd(`/bin/zsh -lc '"/other/${rel}" ${chat}'`), f)).rejects.toThrow('reflect-resolver-not-run');
 });

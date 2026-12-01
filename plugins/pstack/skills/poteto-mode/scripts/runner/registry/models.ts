@@ -10,7 +10,7 @@ export const FAMILIES = [
     provider: "claude",
     model: "fable",
     efforts: UP_TO_MAX,
-    defaultEffort: "max",
+    defaultEffort: "medium",
     upstream: null,
     rolling: { revisionPrefix: "claude-fable-" },
   }),
@@ -43,7 +43,7 @@ export const FAMILIES = [
     provider: "claude",
     model: "opus",
     efforts: UP_TO_MAX,
-    defaultEffort: "max",
+    defaultEffort: "high",
     upstream: "opus",
     rolling: { revisionPrefix: "claude-opus-" },
   }),
@@ -204,28 +204,21 @@ export const FAMILIES = [
     // `agy models`, Antigravity CLI 1.5.21. There is no bare `gemini-4-neon` ID.
     efforts: { low: "gemini-4-neon-low", medium: "gemini-4-neon-medium", high: "gemini-4-neon-high", xhigh: "gemini-4-neon-xhigh" },
     defaultEffort: "high",
-    upstream: null,
+    upstream: "gemini-4-neon-xhigh",
   }),
 ] as const;
 export type FamilyName = (typeof FAMILIES)[number]["name"];
 
-const PANEL = ["opus", "sol", "grok"] as const;
 export const ROLE_DEFAULTS = [
-  { role: "feature, refactoring", lanes: ["grok"] },
+  { role: "feature, refactoring", lanes: ["opus"] },
   { role: "bug-fix", lanes: ["sol"] },
   { role: "perf-issue", lanes: ["sol"] },
   { role: "hillclimb", lanes: ["sol"] },
-  { role: "judgment and prose", lanes: ["opus"] },
-  { role: "hardest tasks", lanes: ["opus"] },
-  { role: "how explorer", lanes: ["grok"] },
-  { role: "how explainer", lanes: ["opus"] },
-  { role: "why investigators, synthesizer", lanes: ["inherit-parent"] },
-  { role: "reflect tooling, judgment, divergent, synthesizer", lanes: ["inherit-parent"] },
-  { role: "arena runners", lanes: PANEL },
-  { role: "arena cross-judge pool", lanes: PANEL },
-  { role: "swarm workers", lanes: ["grok"] },
-  { role: "architect runners", lanes: PANEL },
-  { role: "interrogate reviewers", lanes: PANEL },
+  { role: "judgment and prose", lanes: ["gemini-4-neon"] },
+  { role: "arena runners", lanes: ["gemini-4-neon", "astra", "fable"] },
+  { role: "arena cross-judge pool", lanes: ["gemini-4-neon", "fable", "astra"] },
+  { role: "swarm workers", lanes: ["opus"] },
+  { role: "interrogate reviewers", lanes: ["sol", "gemini-4-neon", "opus"] },
 ] as const satisfies readonly RoleDefault<FamilyName>[];
 
 export const RELEASED_PAIRS = [

@@ -206,7 +206,7 @@ describe('registry and ownership', () => {
     const scripts = 'plugins/pstack/skills/poteto-mode/scripts/';
     for (const [filename, feature] of [
       ['bootstrap.ts', 'shipped-tools:watch-pr'], ['watch-pr/github.ts', 'shipped-tools:watch-pr'], ['watch-pr/watch-pr', 'shipped-tools:watch-pr'],
-      ['package.json', 'shipped-tools:watch-pr'], ['bun.lock', 'shipped-tools:watch-pr'], ['check-plan.mjs', 'shipped-tools'], ['worktree-audit.sh', 'shipped-tools'],
+      ['package.json', 'shipped-tools:watch-pr'], ['bun.lock', 'shipped-tools:watch-pr'], ['worktree-audit.sh', 'shipped-tools'],
     ]) {
       expect([filename, classify([{ filename: `${scripts}${filename}` }], registry).features]).toEqual([filename, withGrok(both(feature!))]);
     }

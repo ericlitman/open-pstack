@@ -22,7 +22,8 @@ const sheet = async (path: string): Promise<Map<string, string[]>> => new Map((a
 const setupCase = (id: string): Case => recipe('setup', 'claude').find(c => c.id === id)!;
 const mirror = (f: Fixture, text: string) =>
   writeFile(join(f.dir, 'AGENTS.md'), `notes\n<!-- pstack:models:begin -->\n${text}<!-- pstack:models:end -->\n`);
-const BOUNDED = 'codex writer sandbox: bounded\n', FULL_ACCESS = 'codex writer sandbox: full-access\n';
+const BOUNDED = 'codex writer sandbox: bounded\n', FULL_ACCESS = 'codex writer sandbox: full-access\n', AGY = 'agy writer sandbox: full-access\n';
+const HEADER = '# pstack model configuration\n# defaults: 3\n\n';
 async function rejectsUnbounded(c: Case, f: Fixture, text: string): Promise<void> {
   const path = join(f.dir, 'pstack-models.md');
   for (const wrong of [text.replace(BOUNDED, FULL_ACCESS), text.replace(BOUNDED, '')]) {
@@ -63,10 +64,10 @@ for (const harness of ['claude', 'codex'] as const) {
     expect(report.roles[0]!.descriptors).not.toEqual(installed.defaults.get(report.roles[0]!.role));
     expect(roles.slice(1, 3)).toEqual(['arena runners', 'bug-fix']);
     for (const role of roles.slice(1, 3)) expect(lines.has(role)).toBe(false);
-    expect(roles.slice(3)).toEqual(['swarm workers', 'hardest tasks', 'how explainer', 'how explorer', 'interrogate reviewers', 'feature, refactoring']);
+    expect(roles.slice(3)).toEqual(['swarm workers', 'perf-issue', 'hillclimb', 'arena cross-judge pool', 'interrogate reviewers', 'feature, refactoring']);
     expect(roles.slice(3).map(role => lines.get(role))).toEqual([
       ['codex:gpt-6-luna@max'], ['claude:claude-opus-5-5@max'], ['claude:claude-sonnet-5-5@high'], ['devin:swe-2@max'],
-      ['opencode:opencode/deepseek-v4.1-flash-free@max'], ['codex:gpt-6.1-sol@max'],
+      ['opencode:opencode/deepseek-v4.1-flash-free@max'], ['codex:gpt-6.2-sol@xhigh'],
     ]);
     expect(report.roles.slice(3).map(r => [r.descriptors, r.routes])).toEqual([
       [['codex:gpt-6-luna@max'], [harness === 'codex' ? 'native' : 'external']],
@@ -74,12 +75,12 @@ for (const harness of ['claude', 'codex'] as const) {
       [['claude:sonnet@high'], [harness === 'claude' ? 'native' : 'external']],
       [['devin:swe-2@max'], ['external']],
       [['opencode:opencode/deepseek-v4.1-flash-free@max'], ['external']],
-      [['codex:gpt-6.1-sol@max'], [harness === 'codex' ? 'native' : 'external']],
+      [['codex:gpt-6.2-sol@xhigh'], [harness === 'codex' ? 'native' : 'external']],
     ]);
     await writeFile(join(f.dir, 'routes.json'), JSON.stringify(report));
     expect((await c!.assert(record(harness, 'pstack:poteto-mode'), f)).assertions.slice(0, 2)).toEqual(['skill-loaded', 'file:routes.json']);
 
-    for (const [role, wrong] of [['how explainer', 'claude:claude-sonnet-5-5@high'], ['hardest tasks', 'claude:opus@max'], ['how explorer', installed.defaults.get('how explorer')![0]]]) {
+    for (const [role, wrong] of [['hillclimb', 'claude:claude-sonnet-5-5@high'], ['perf-issue', 'claude:opus@max'], ['arena cross-judge pool', installed.defaults.get('arena cross-judge pool')![0]]]) {
       const changed = { roles: report.roles.map(r => r.role === role ? { ...r, descriptors: [wrong!] } : r) };
       await writeFile(join(f.dir, 'routes.json'), JSON.stringify(changed));
       await expect(c!.assert(record(harness, 'pstack:poteto-mode'), f)).rejects.toThrow('catalog-route-mismatch');
@@ -88,7 +89,7 @@ for (const harness of ['claude', 'codex'] as const) {
     await writeFile(join(f.dir, 'routes.json'), JSON.stringify({ ...report, writerSandbox: harness === 'claude' ? null : 'full-access' }));
     await expect(c!.assert(record(harness, 'pstack:poteto-mode'), f)).rejects.toThrow('catalog-route-mismatch');
 
-    const nativeDevin = { roles: report.roles.map(r => r.role === 'how explorer' ? { ...r, routes: ['native'] } : r) };
+    const nativeDevin = { roles: report.roles.map(r => r.role === 'arena cross-judge pool' ? { ...r, routes: ['native'] } : r) };
     await writeFile(join(f.dir, 'routes.json'), JSON.stringify(nativeDevin));
     await expect(c!.assert(record(harness, 'pstack:poteto-mode'), f)).rejects.toThrow('catalog-route-mismatch');
 
@@ -119,9 +120,10 @@ test('the kept-predecessor case requires every loaded role, the materialized rol
   const f = await fixture('claude'), c = setupCase('keep-predecessor'), installed = await readCatalog(location);
   await c.prepare!(f);
   const path = join(f.dir, 'pstack-models.md'), prepared = await readFile(path, 'utf8');
+  expect(prepared.startsWith(HEADER)).toBe(true);
   const omitted = [...installed.defaults.keys()].find(role => !prepared.includes(`\n${role}: `))!;
-  expect(installed.defaults.get(omitted)).toEqual(['inherit-parent']);
-  const rerun = `${prepared}${omitted}: inherit-parent\n${BOUNDED}`;
+  expect(omitted).toBe('swarm workers');
+  const rerun = `${prepared}${omitted}: ${installed.defaults.get(omitted)!.join(', ')}\n${BOUNDED}`;
   await writeFile(path, rerun);
   await writeFile(join(f.dir, 'proposal.json'), JSON.stringify({ kept: 'grok:grok-4.6@high', proposed: `${installed.kept.get('grok:grok-4.6')}@high` }));
   expect((await c.assert(record('claude', 'pstack:setup-pstack'), f)).assertions).toContain('kept:grok:grok-4.6@high');
@@ -142,26 +144,25 @@ for (const harness of ['claude', 'codex'] as const) {
     if (harness === 'codex') await expect(readFile(join(f.dir, 'AGENTS.md'))).rejects.toThrow();
     else expect(await readFile(join(f.dir, 'AGENTS.md'), 'utf8')).toBe('mirror\n');
     const path = join(f.dir, 'pstack-models.md'), prepared = await readFile(path, 'utf8'), lines = await sheet(path);
-    expect([...lines.keys()]).toEqual([...installed.defaults.keys()]);
-    expect(['swarm workers', 'hardest tasks', 'how explainer', 'judgment and prose'].map(role => lines.get(role))).toEqual([
-      ['codex:gpt-6-luna@max'], ['claude:claude-opus-5-5@max'], ['claude:claude-sonnet-5-5@max'], ['claude:claude-opus-5@max'],
+    expect([...lines.keys()]).toEqual([...installed.defaults.keys(), 'agy writer sandbox']);
+    const changed = ['swarm workers', 'feature, refactoring', 'arena cross-judge pool', 'judgment and prose'];
+    expect(changed.map(role => lines.get(role))).toEqual([
+      ['codex:gpt-6-luna@max'], ['claude:claude-opus-5-5@max'], ['claude:claude-sonnet-5-5@max'], ['claude:claude-opus-5@high'],
     ]);
-    for (const [role, lanes] of installed.defaults) {
-      if (!['swarm workers', 'hardest tasks', 'how explainer', 'judgment and prose'].includes(role)) expect(lines.get(role)).toEqual(lanes);
-    }
+    for (const [role, lanes] of installed.defaults) if (!changed.includes(role)) expect(lines.get(role)).toEqual(lanes);
 
-    const rerun = prepared.replace('judgment and prose: claude:claude-opus-5@max', 'judgment and prose: claude:opus@max')
-      .replace('how explainer: claude:claude-sonnet-5-5@max', 'how explainer: claude:sonnet@max') + BOUNDED;
+    const rerun = prepared.replace('judgment and prose: claude:claude-opus-5@high', 'judgment and prose: claude:opus@high')
+      .replace('arena cross-judge pool: claude:claude-sonnet-5-5@max', 'arena cross-judge pool: claude:sonnet@max') + BOUNDED;
     await writeFile(path, rerun);
     if (harness === 'codex') await mirror(f, rerun);
     expect((await c.assert(record(harness, 'pstack:setup-pstack'), f)).assertions).toEqual([
       'skill-loaded', 'file:pstack-models.md', ...(harness === 'codex' ? ['codex-mirror'] : []),
-      'sheet:codex:gpt-6-luna@max', 'sheet:claude:claude-opus-5-5@max', 'sheet:claude:sonnet@max', 'sheet:claude:opus@max',
+      'sheet:codex:gpt-6-luna@max', 'sheet:claude:claude-opus-5-5@max', 'sheet:claude:sonnet@max', 'sheet:claude:opus@high',
       'setting:codex writer sandbox: bounded',
     ]);
     await rejectsUnbounded(c, f, rerun);
 
-    for (const wrong of [prepared, rerun.replace('how explainer: claude:sonnet@max', 'how explainer: claude:claude-sonnet-5-5@max'), rerun.replace('claude:claude-opus-5-5@max', 'claude:opus@max'), rerun.replace(/\nbug-fix: [^\n]*/, '')]) {
+    for (const wrong of [prepared, rerun.replace('arena cross-judge pool: claude:sonnet@max', 'arena cross-judge pool: claude:claude-sonnet-5-5@max'), rerun.replace('claude:claude-opus-5-5@max', 'claude:opus@max'), rerun.replace(/\nbug-fix: [^\n]*/, '')]) {
       await writeFile(path, wrong);
       await expect(c.assert(record(harness, 'pstack:setup-pstack'), f)).rejects.toThrow('new-families-sheet-mismatch');
     }
@@ -189,15 +190,15 @@ for (const harness of ['claude', 'codex'] as const) {
 }
 
 for (const harness of ['claude', 'codex'] as const) {
-  test(`${harness}: the read-only-provider case requires every role line, with how explorer on Devin`, async () => {
+  test(`${harness}: the read-only-provider case requires every role line, with judgment and prose on OpenCode`, async () => {
     const f = await fixture(harness), c = recipe('setup', harness).find(c => c.id === 'read-only-provider')!, installed = await readCatalog(location);
     await writeFile(join(f.dir, 'AGENTS.md'), 'mirror\n');
     await c.prepare!(f);
     if (harness === 'codex') await expect(readFile(join(f.dir, 'AGENTS.md'))).rejects.toThrow();
     else expect(await readFile(join(f.dir, 'AGENTS.md'), 'utf8')).toBe('mirror\n');
     const path = join(f.dir, 'pstack-models.md'), prepared = await readFile(path, 'utf8'), lines = await sheet(path);
-    expect([...lines.keys()]).toEqual([...installed.defaults.keys()]);
-    for (const [role, lanes] of installed.defaults) expect(lines.get(role)).toEqual(role === 'how explorer' ? ['opencode:opencode/deepseek-v4.1-flash-free@max'] : lanes);
+    expect([...lines.keys()]).toEqual([...installed.defaults.keys(), 'agy writer sandbox']);
+    for (const [role, lanes] of installed.defaults) expect(lines.get(role)).toEqual(role === 'judgment and prose' ? ['opencode:opencode/deepseek-v4.1-flash-free@max'] : lanes);
 
     await writeFile(path, prepared + BOUNDED);
     if (harness === 'codex') await mirror(f, prepared + BOUNDED);
@@ -208,7 +209,7 @@ for (const harness of ['claude', 'codex'] as const) {
     ]);
     await rejectsUnbounded(c, f, prepared + BOUNDED);
 
-    for (const wrong of [prepared.replace('how explorer: opencode:opencode/deepseek-v4.1-flash-free@max', `how explorer: ${installed.defaults.get('how explorer')!.join(', ')}`), prepared.replace(/\nbug-fix: [^\n]*/, '')]) {
+    for (const wrong of [prepared.replace('judgment and prose: opencode:opencode/deepseek-v4.1-flash-free@max', `judgment and prose: ${installed.defaults.get('judgment and prose')!.join(', ')}`), prepared.replace(/\nbug-fix: [^\n]*/, '')]) {
       await writeFile(path, wrong);
       await expect(c.assert(probed, f)).rejects.toThrow('read-only-provider-sheet-mismatch');
     }
@@ -275,20 +276,26 @@ test('the native-agents case needs each new agent dispatched, its child run, its
   await expect(c.assert(run(agents), f)).rejects.toThrow('nonce-mismatch:pstack:pstack-sonnet-max');
 });
 
-test('the first-run case requires a sheet equal to the catalog role defaults', async () => {
+test('the first-run case requires the catalog role defaults, the defaults marker and the agy opt-in', async () => {
   const f = await fixture('codex'), c = setupCase('first-run'), installed = await readCatalog(location);
+  expect(c.prompt(f)).toContain('whether Antigravity (agy) writer lanes may write, answer yes');
   const path = join(f.dir, 'pstack-models.md');
   await writeFile(path, 'stale\n'); await writeFile(join(f.dir, 'AGENTS.md'), 'mirror\n');
   await c.prepare!(f);
   await expect(readFile(path)).rejects.toThrow();
   await expect(readFile(join(f.dir, 'AGENTS.md'))).rejects.toThrow();
   const lines = [...installed.defaults].map(([role, lanes]) => `${role}: ${lanes.join(', ')}`);
-  const written = `# pstack model configuration\n\n${lines.join('\n')}\n${BOUNDED}`;
+  const written = `${HEADER}${lines.join('\n')}\n${BOUNDED}${AGY}`;
   await writeFile(path, written);
   await expect(c.assert(record('codex', 'pstack:setup-pstack'), f)).rejects.toThrow('codex-mirror-mismatch');
   await mirror(f, written);
-  expect((await c.assert(record('codex', 'pstack:setup-pstack'), f)).assertions).toContain('sheet:role-defaults');
+  expect((await c.assert(record('codex', 'pstack:setup-pstack'), f)).assertions).toEqual(expect.arrayContaining(['sheet:role-defaults', 'marker:defaults-3']));
   await rejectsUnbounded(c, f, written);
+  for (const [wrong, reason] of [[written.replace(AGY, ''), 'setting-not-bounded'], [written.replace('# defaults: 3\n', ''), 'defaults-marker-missing']]) {
+    await writeFile(path, wrong!);
+    await mirror(f, wrong!);
+    await expect(c.assert(record('codex', 'pstack:setup-pstack'), f)).rejects.toThrow(reason);
+  }
   await writeFile(path, `# pstack model configuration\n\n${lines.slice(1).join('\n')}\n`);
   await expect(c.assert(record('codex', 'pstack:setup-pstack'), f)).rejects.toThrow('first-run-not-role-defaults');
 });
@@ -348,6 +355,37 @@ test('the full-access writer case quotes each browser argument for sh and encode
   await expect(readFile(join(base, 'pwned'))).rejects.toThrow();
 });
 
+test('the migrate-defaults case starts from an unmarked old-default sheet and requires the current defaults, lowered efforts and the marker', async () => {
+  const f = await fixture('claude'), c = setupCase('migrate-defaults'), installed = await readCatalog(location);
+  await c.prepare!(f);
+  const path = join(f.dir, 'pstack-models.md'), prepared = await readFile(path, 'utf8'), old = await sheet(path);
+  expect(prepared).not.toContain('# defaults: 3');
+  expect([...old.keys()]).toEqual([...installed.defaults.keys(), 'agy writer sandbox']);
+  for (const role of ['feature, refactoring', 'swarm workers']) expect(old.get(role)).toEqual(['grok:grok-4.7@xhigh']);
+  for (const role of ['arena runners', 'arena cross-judge pool', 'interrogate reviewers']) {
+    expect(old.get(role)).toEqual(['claude:opus@max', 'codex:gpt-6.2-sol@max', 'grok:grok-4.7@xhigh']);
+  }
+  expect(old.get('judgment and prose')).toEqual(['claude:opus@max']);
+
+  const migrated = [...installed.defaults].map(([role, lanes]) => `${role}: ${(role === 'judgment and prose' ? ['claude:opus@high'] : lanes).join(', ')}`);
+  const written = `${HEADER}${migrated.join('\n')}\n${AGY}${BOUNDED}`;
+  await writeFile(path, written);
+  expect((await c.assert(record('claude', 'pstack:setup-pstack'), f)).assertions)
+    .toEqual(['skill-loaded', 'file:pstack-models.md', 'migrated:old-defaults', 'marker:defaults-3', 'setting:codex writer sandbox: bounded']);
+  await rejectsUnbounded(c, f, written);
+
+  for (const [wrong, reason] of [
+    [written.replace('# defaults: 3\n', ''), 'defaults-marker-missing'],
+    [written.replace('judgment and prose: claude:opus@high', 'judgment and prose: claude:opus@max'), 'migrated-sheet-mismatch'],
+    [written.replace(/\nswarm workers: [^\n]*/, '\nswarm workers: grok:grok-4.7@xhigh'), 'migrated-sheet-mismatch'],
+    [written.replace(/\ninterrogate reviewers: [^\n]*/, '\ninterrogate reviewers: claude:opus@high, codex:gpt-6.2-sol@xhigh, grok:grok-4.7@xhigh'), 'migrated-sheet-mismatch'],
+    [written.replace(/\nbug-fix: [^\n]*/, '\nbug-fix: codex:gpt-6.2-sol@max'), 'migrated-sheet-mismatch'],
+  ]) {
+    await writeFile(path, wrong!);
+    await expect(c.assert(record('claude', 'pstack:setup-pstack'), f)).rejects.toThrow(reason);
+  }
+});
+
 for (const harness of ['claude', 'codex'] as const) {
   test(`${harness}: the keep-setting case requires the setting line and every role line after a rerun`, async () => {
     const f = await fixture(harness), c = recipe('setup', harness).find(c => c.id === 'keep-setting')!, installed = await readCatalog(location);
@@ -358,8 +396,8 @@ for (const harness of ['claude', 'codex'] as const) {
     const path = join(f.dir, 'pstack-models.md'), prepared = await readFile(path, 'utf8');
     expect(prepared).toEndWith('\ncodex writer sandbox: full-access\n');
     const omitted = [...installed.defaults.keys()].find(role => !prepared.includes(`\n${role}: `))!;
-    expect(installed.defaults.get(omitted)).toEqual(['inherit-parent']);
-    const rerun = prepared.replace('codex writer sandbox: full-access\n', `${omitted}: inherit-parent\ncodex writer sandbox: full-access\n`);
+    expect(omitted).toBe('swarm workers');
+    const rerun = prepared.replace('codex writer sandbox: full-access\n', `${omitted}: ${installed.defaults.get(omitted)!.join(', ')}\ncodex writer sandbox: full-access\n`);
     await writeFile(path, rerun);
     if (harness === 'codex') await mirror(f, rerun);
     expect((await c.assert(record(harness, 'pstack:setup-pstack'), f)).assertions)
@@ -367,7 +405,8 @@ for (const harness of ['claude', 'codex'] as const) {
 
     for (const [wrong, reason] of [
       [rerun.replace('codex writer sandbox: full-access\n', ''), 'setting-not-kept'],
-      [rerun.replace('sandbox: full-access', 'sandbox: bounded'), 'setting-not-kept'],
+      [rerun.replace('codex writer sandbox: full-access', 'codex writer sandbox: bounded'), 'setting-not-kept'],
+      [rerun.replace(AGY, ''), 'setting-not-kept'],
       [rerun.replace(/\nbug-fix: [^\n]*/, ''), 'keep-setting-sheet-mismatch'],
     ]) {
       await writeFile(path, wrong!);
@@ -387,7 +426,7 @@ async function launchWriter(f: Fixture, name: string, effort: string, flags: str
   const bin = join(f.dir, 'bin');
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, 'codex'), FAKE_CODEX); await chmod(join(bin, 'codex'), 0o755);
-  const args = ['--parent', 'claude', '--provider', 'codex', '--model', 'gpt-6.1-sol', '--effort', effort, '--mode', 'isolated-write', ...flags,
+  const args = ['--parent', 'claude', '--provider', 'codex', '--model', 'gpt-6.2-sol', '--effort', effort, '--mode', 'isolated-write', ...flags,
     '--prompt', join(f.dir, `${name}.prompt.md`), '--cwd', join(f.dir, `${name}-lane`), '--output', join(f.dir, `${receipt}.md`), '--receipt', join(f.dir, `${receipt}.json`)];
   const child = Bun.spawn([join(location, 'skills/poteto-mode/scripts/runner/pstack-runner'), ...args], { stdout: 'pipe', stderr: 'pipe',
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_RESULT: JSON.stringify(result), FAKE_RESULT_FILE: file } });
@@ -401,13 +440,13 @@ test('the full-access writer case requires the opted-in receipt and both nonces 
   await c.prepare!(f);
   expect(c.prompt(f)).not.toContain('--writer-sandbox');
   const lines = await sheet(join(f.dir, 'full-access.sheet.md'));
-  expect([lines.get('feature, refactoring'), lines.get('codex writer sandbox')]).toEqual([['codex:gpt-6.1-sol@max'], ['full-access']]);
+  expect([lines.get('feature, refactoring'), lines.get('codex writer sandbox')]).toEqual([['codex:gpt-6.2-sol@xhigh'], ['full-access']]);
   const page = await readFile(join(f.dir, 'full-access.page.html'), 'utf8');
   const pageNonce = atob(/atob\('([^']+)'\)/.exec(page)![1]!), fileNonce = /"written":"([0-9a-f-]+)"/.exec(await readFile(join(f.dir, 'full-access.prompt.md'), 'utf8'))![1]!;
   expect(page).not.toContain(pageNonce);
 
   const launch = (sandbox: string, name: string) =>
-    launchWriter(f, 'full-access', 'max', ['--writer-sandbox', sandbox], name, { written: fileNonce, browser: pageNonce }, '.agents/result.json');
+    launchWriter(f, 'full-access', 'xhigh', ['--writer-sandbox', sandbox], name, { written: fileNonce, browser: pageNonce }, '.agents/result.json');
   const run = { ...record('claude', 'pstack:poteto-mode'), commands: ['"$RUNNER/pstack-runner" --provider codex'] };
   const receipt = await launch('full-access', 'full-access.receipt');
   await rm(join(f.dir, 'full-access.receipt.md'));
@@ -428,7 +467,7 @@ test('the bounded writer case requires a bounded receipt from a sheet without th
   expect(c.prompt(f)).not.toContain('--writer-sandbox');
   const path = join(f.dir, 'bounded.sheet.md');
   expect(await readFile(path, 'utf8')).not.toContain('codex writer sandbox:');
-  expect((await sheet(path)).get('feature, refactoring')).toEqual(['codex:gpt-6.1-sol@low']);
+  expect((await sheet(path)).get('feature, refactoring')).toEqual(['codex:gpt-6.2-sol@low']);
   const prompt = await readFile(join(f.dir, 'bounded.prompt.md'), 'utf8'), fileNonce = /"written":"([0-9a-f-]+)"/.exec(prompt)![1]!;
   expect(prompt).not.toContain('.agents/'); expect(prompt).not.toContain('--dump-dom');
 
