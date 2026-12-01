@@ -16,13 +16,16 @@ export const FAMILIES = [
   }),
   family({
     name: "sol",
-    label: "GPT-6.1 Sol",
+    label: "GPT-6.2 Sol",
     provider: "codex",
-    model: "gpt-6.1-sol",
-    efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.159.0
-    defaultEffort: "max",
+    model: "gpt-6.2-sol",
+    efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.172.0
+    defaultEffort: "xhigh",
     upstream: "gpt-5.6-sol-max",
-    predecessors: [{ model: "gpt-5.6-sol", efforts: UP_TO_ULTRA }],
+    predecessors: [
+      { model: "gpt-5.6-sol", efforts: UP_TO_ULTRA },
+      { model: "gpt-6.1-sol", efforts: UP_TO_ULTRA },
+    ],
   }),
   family({
     name: "grok",
@@ -55,12 +58,13 @@ export const FAMILIES = [
   }),
   family({
     name: "astra",
-    label: "GPT-6 Astra",
+    label: "GPT-6.2 Astra",
     provider: "codex",
-    model: "gpt-6-astra",
-    efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.164.0
-    defaultEffort: "max",
+    model: "gpt-6.2-astra",
+    efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.172.0
+    defaultEffort: "xhigh",
     upstream: null,
+    predecessors: [{ model: "gpt-6-astra", efforts: UP_TO_ULTRA }],
   }),
   family({
     name: "sonnet",
@@ -174,6 +178,34 @@ export const FAMILIES = [
     defaultEffort: "high",
     upstream: null,
   }),
+  family({
+    name: "muse-wonder-full-1.0",
+    label: "Muse Wonder Full 1.0",
+    provider: "muse",
+    model: "muse-wonder-full-1.0",
+    efforts: UP_TO_MAX,
+    defaultEffort: "xhigh",
+    upstream: null,
+  }),
+  family({
+    name: "terra",
+    label: "GPT-6.1 Terra",
+    provider: "codex",
+    model: "gpt-6.1-terra",
+    efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.172.0
+    defaultEffort: "xhigh",
+    upstream: null,
+  }),
+  family({
+    name: "gemini-4-neon",
+    label: "Gemini 4 Neon (Antigravity)",
+    provider: "agy",
+    model: "gemini-4-neon",
+    // `agy models`, Antigravity CLI 1.5.21. There is no bare `gemini-4-neon` ID.
+    efforts: { low: "gemini-4-neon-low", medium: "gemini-4-neon-medium", high: "gemini-4-neon-high", xhigh: "gemini-4-neon-xhigh" },
+    defaultEffort: "high",
+    upstream: null,
+  }),
 ] as const;
 export type FamilyName = (typeof FAMILIES)[number]["name"];
 
@@ -219,4 +251,9 @@ export const RELEASED_PAIRS = [
   { pair: "cursor:gemini-3.7-flash", family: "gemini-3.7-flash" },
   { pair: "claude:claude-haiku-5-5", family: "haiku-5-5" },
   { pair: "codex:gpt-6-astra", family: "astra" },
+  { pair: "muse:muse-wonder-full-1.0", family: "muse-wonder-full-1.0" },
+  { pair: "codex:gpt-6.2-sol", family: "sol" },
+  { pair: "codex:gpt-6.2-astra", family: "astra" },
+  { pair: "codex:gpt-6.1-terra", family: "terra" },
+  { pair: "agy:gemini-4-neon", family: "gemini-4-neon" },
 ] as const satisfies readonly ReleasedPair<FamilyName>[];
