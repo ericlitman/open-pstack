@@ -20,6 +20,7 @@ import { main } from "./cli.ts";
 import { type LaneRequest, REGISTRY, resolveLane } from "./registry/index.ts";
 import { access, type Lane, type ProviderAdapter } from "./registry/contract.ts";
 import { devin } from "./providers/devin.ts";
+import { measuredVersions } from "./providers/dsh.ts";
 import { opencode } from "./providers/opencode.ts";
 import { BASE_ALLOWLIST, BASE_PREFIXES } from "./providers/shared.ts";
 import type { ProviderId } from "./registry/family.ts";
@@ -2724,7 +2725,7 @@ process.exit(130);`);
       status: "unavailable-cli",
       preflight: { status: "not-run" },
       error: {
-        message: expect.stringContaining(`dsh 0.3.0 is outside the measured versions for ${process.platform}`),
+        message: `dsh 0.3.0 is outside the measured versions for ${process.platform} (${measuredVersions(process.platform).join(", ")}); the adapter must be re-measured before it runs this version`,
         evidence: "0.3.0",
       },
     });

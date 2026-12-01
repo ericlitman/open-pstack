@@ -6,7 +6,7 @@ import type { ModelRun } from "../registry/contract.ts";
 import type { LaneRequest } from "../registry/index.ts";
 import { modelFailureStatus } from "../types.ts";
 import { adapterSuite, testFacts, testLane } from "./adapter-suite.ts";
-import { dsh } from "./dsh.ts";
+import { dsh, measuredVersions } from "./dsh.ts";
 
 adapterSuite(dsh);
 
@@ -103,6 +103,14 @@ describe("dsh launch", () => {
 });
 
 describe("dsh preflight", () => {
+  it.each([
+    ["win32", ["0.2.1-rc.2", "0.2.2-rc.3"]],
+    ["darwin", ["0.2.1-rc.2"]],
+    ["linux", ["0.2.1-rc.2"]],
+  ] as const)("measures %s at %p", (platform, versions) => {
+    expect(measuredVersions(platform)).toEqual([...versions]);
+  });
+
   it("accepts rc.3 only on Windows and preserves the baseline version", () => {
     const check = (stdout: string) => dsh.preflight.guard!.check({ exitCode: 0, stdout, stderr: "" });
     expect(check("0.2.1-rc.2\n")).toBeNull();

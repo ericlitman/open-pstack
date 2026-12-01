@@ -13,6 +13,8 @@ This port applies the Cursor → Claude Code substitutions in skill bodies. Earl
 
 **Muse Wonder Full 1.0 lanes (#291).** Started from LuneDevelops's PR #292. The catalog registers `muse:muse-wonder-full-1.0` as an optional family with efforts `low` to `max` and a default of `xhigh`, so `/setup-pstack` can place it in a role or panel. Muse lanes keep the external runner from every parent, and a Muse writer still needs `muse writer sandbox: full-access`. The Muse preflight also passes a signed-in `muse usage` that prints `No usage data (server_sent_no_usage)`, with the evidence `subscription-no-usage-data`; measured with Muse Code 1.4.14, that output proves the login, and the model call still checks the allowance. The Muse notes were rechecked with Muse Code 1.4.25, which also accepts `ultra` as an effort; the runner does not offer it.
 
+**DeepSeek Harness 0.2.2-rc.3 on Windows (#312).** Started from Minervaowl7's PR #300. On Windows, the DeepSeek Harness lane accepts dsh `0.2.2-rc.3` as well as `0.2.1-rc.2`; other hosts accept only `0.2.1-rc.2`. The contributor measured `0.2.2-rc.3` on Windows for the patch rows, the stored-login preflight, read-only and the bounded writer. The Windows sandbox mechanism and the escape matrix were measured only on macOS.
+
 ## 1.21.0 adds Grok as a parent harness
 
 Open Pstack 1.21.0 keeps the Cursor pstack 0.15.36 sync. Default roles and panels are unchanged.
