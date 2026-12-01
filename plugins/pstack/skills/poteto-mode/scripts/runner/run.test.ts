@@ -28,6 +28,7 @@ import type { AccessKind, RunnerReceipt } from "./types.ts";
 let scratch = "";
 let bin = "";
 let previousPath: string | undefined;
+let previousClaudeConfigDir: string | undefined;
 
 function streamPath(path: string | null): string {
   if (path === null) throw new Error("expected a reserved stream artifact path");
@@ -270,6 +271,8 @@ beforeEach(() => {
   for (const name of ["claude", "codex", "grok"]) makeExecutable(name);
   previousPath = process.env.PATH;
   process.env.PATH = `${bin}:${dirname(process.execPath)}:${previousPath ?? ""}`;
+  previousClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(scratch, "claude-config");
   delete process.env.GROK_FAKE_TIMEOUT;
   delete process.env.GROK_FAKE_INVALID_MODEL;
   delete process.env.GROK_FAKE_CANCEL;
@@ -297,6 +300,11 @@ beforeEach(() => {
 
 afterEach(() => {
   process.env.PATH = previousPath;
+  if (previousClaudeConfigDir === undefined) {
+    delete process.env.CLAUDE_CONFIG_DIR;
+  } else {
+    process.env.CLAUDE_CONFIG_DIR = previousClaudeConfigDir;
+  }
   delete process.env.GROK_FAKE_TIMEOUT;
   delete process.env.GROK_FAKE_INVALID_MODEL;
   delete process.env.GROK_FAKE_CANCEL;
@@ -325,13 +333,21 @@ afterEach(() => {
 
 describe("Codex parent sandbox diagnostics", () => {
   let previousNetworkDisabled: string | undefined;
+  let previousForceColor: string | undefined;
 
   beforeEach(() => {
     previousNetworkDisabled = process.env.CODEX_SANDBOX_NETWORK_DISABLED;
     delete process.env.CODEX_SANDBOX_NETWORK_DISABLED;
+    previousForceColor = process.env.FORCE_COLOR;
+    process.env.FORCE_COLOR = "1";
   });
 
   afterEach(() => {
+    if (previousForceColor === undefined) {
+      delete process.env.FORCE_COLOR;
+    } else {
+      process.env.FORCE_COLOR = previousForceColor;
+    }
     if (previousNetworkDisabled === undefined) {
       delete process.env.CODEX_SANDBOX_NETWORK_DISABLED;
     } else {
@@ -352,7 +368,7 @@ writeFileSync(${JSON.stringify(invoked)}, JSON.stringify({
   argv: process.argv.slice(2),
   networkDisabled: process.env.CODEX_SANDBOX_NETWORK_DISABLED ?? null,
 }));
-console.error("ENOTFOUND api.anthropic.com");
+process.stderr.write("ENOTFOUND api.anthropic.com\\n");
 process.exit(1);
 `);
     const input = options("claude");
@@ -386,7 +402,7 @@ if (process.argv[2] === "auth") {
   console.log(JSON.stringify({ loggedIn: true }));
   process.exit(0);
 }
-console.error("ENOTFOUND api.anthropic.com; EACCES local-state");
+process.stderr.write("ENOTFOUND api.anthropic.com; EACCES local-state\\n");
 process.exit(1);
 `);
       const result = await runLane(laneOf(options("claude")));
@@ -1669,6 +1685,35 @@ const startedPath =`));
     expect(existsSync(input.outputPath)).toBe(false);
   });
 
+  it("fails a Claude writer whose every Bash call could not start the sandbox", async () => {
+    const shared = join(scratch, "repo");
+    const lane = join(scratch, "lane");
+    gitRepository(gitEnv(), shared);
+    git(gitEnv(), "-C", shared, "worktree", "add", "-q", "-b", "lane", lane);
+    const seccomp = "apply-seccomp: failed to apply seccomp filter: Operation not permitted";
+    const events = [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "b1", name: "Bash", input: {} }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b1", content: seccomp, is_error: true }] } },
+      { type: "result", is_error: false, result: "Done.", session_id: "c1", modelUsage: { "claude-fable-9-9": {} } },
+    ];
+    writeFileSync(join(bin, "claude"), `#!/usr/bin/env bun
+if (process.argv[2] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true }));
+  process.exit(0);
+}
+process.stdout.write(${JSON.stringify(JSON.stringify(events))});
+process.exit(0);
+`);
+    const input = { ...options("claude"), mode: "isolated-write" as const, cwd: lane };
+    const result = await runLane(laneOf(input));
+    expect(result.exitCode).toBe(70);
+    expect(result.receipt.status).toBe("child-failed");
+    expect(result.receipt.error?.evidence).toStartWith(`claude could not start its Bash sandbox: ${seccomp}`);
+    expect(result.receipt.error?.evidence?.length).toBeLessThanOrEqual(4_000);
+    expect(result.receipt.reportedModel).toBe("claude-fable-9-9");
+    expect(existsSync(input.outputPath)).toBe(false);
+  });
+
   it("rejects same-provider recursion", () => {
     const input = { ...options("claude"), parent: "claude" as const };
     expect(() => laneOf(input)).toThrow("native to parent");
@@ -2102,6 +2147,182 @@ describe("childEnvironment", () => {
     expect(childEnvironment(laneOf({ ...options("claude"), mode: "isolated-write" }), source)).toEqual({ PATH: "/bin" });
     expect(childEnvironment(laneOf({ ...options("claude"), mode: "read-only" }), source)).toEqual(source);
     expect(childEnvironment(laneOf({ ...options("codex"), mode: "isolated-write" }), source)).toEqual(source);
+  });
+});
+
+describe("Claude settings fallback", () => {
+  const BASE_URL = "https://gateway.example";
+  const TOKEN = "sk-settings-token-123";
+  const claudeLane = () => laneOf({ ...options("claude"), mode: "read-only" });
+  const writeSettings = (home: string, content: string): void => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "settings.json"), content);
+  };
+  const settings = (env: Record<string, unknown>): string => JSON.stringify({ env });
+  let saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    saved = {
+      ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+      ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN,
+      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+    };
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.ANTHROPIC_AUTH_TOKEN;
+    delete process.env.ANTHROPIC_API_KEY;
+  });
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it("copies only the connection pair from settings env", () => {
+    const home = join(scratch, "config");
+    writeSettings(home, settings({
+      ANTHROPIC_BASE_URL: BASE_URL,
+      ANTHROPIC_AUTH_TOKEN: TOKEN,
+      ANTHROPIC_API_KEY: "api-key",
+      OTHER: "other",
+    }));
+    expect(childEnvironment(claudeLane(), { PATH: "/bin", CLAUDE_CONFIG_DIR: home })).toEqual({
+      PATH: "/bin",
+      CLAUDE_CONFIG_DIR: home,
+      ANTHROPIC_BASE_URL: BASE_URL,
+      ANTHROPIC_AUTH_TOKEN: TOKEN,
+    });
+  });
+
+  it("prefers CLAUDE_CONFIG_DIR over HOME/.claude", () => {
+    const home = join(scratch, "home");
+    const config = join(scratch, "config");
+    writeSettings(join(home, ".claude"), settings({ ANTHROPIC_BASE_URL: "https://home.example" }));
+    writeSettings(config, settings({ ANTHROPIC_BASE_URL: BASE_URL }));
+    expect(childEnvironment(claudeLane(), { HOME: home, CLAUDE_CONFIG_DIR: config }).ANTHROPIC_BASE_URL)
+      .toBe(BASE_URL);
+    expect(childEnvironment(claudeLane(), { HOME: home }).ANTHROPIC_BASE_URL)
+      .toBe("https://home.example");
+  });
+
+  it("uses no settings value when the source sets either connection key", () => {
+    const home = join(scratch, "config");
+    writeSettings(home, settings({ ANTHROPIC_BASE_URL: BASE_URL, ANTHROPIC_AUTH_TOKEN: TOKEN }));
+    expect(childEnvironment(claudeLane(), { CLAUDE_CONFIG_DIR: home, ANTHROPIC_BASE_URL: "https://shell.example" }))
+      .toEqual({ CLAUDE_CONFIG_DIR: home, ANTHROPIC_BASE_URL: "https://shell.example" });
+    expect(childEnvironment(claudeLane(), { CLAUDE_CONFIG_DIR: home, ANTHROPIC_AUTH_TOKEN: "shell-token" }))
+      .toEqual({ CLAUDE_CONFIG_DIR: home, ANTHROPIC_AUTH_TOKEN: "shell-token" });
+  });
+
+  it("keeps the environment unchanged without a settings file or HOME", () => {
+    const missing = { PATH: "/bin", CLAUDE_CONFIG_DIR: join(scratch, "absent") };
+    expect(childEnvironment(claudeLane(), missing)).toEqual(missing);
+    expect(childEnvironment(claudeLane(), { PATH: "/bin" })).toEqual({ PATH: "/bin" });
+  });
+
+  it("refuses invalid settings JSON without echoing its bytes", () => {
+    const home = join(scratch, "config");
+    writeSettings(home, `{"env":{"ANTHROPIC_AUTH_TOKEN":"sk-secret-123"`);
+    let message = "";
+    try {
+      childEnvironment(claudeLane(), { CLAUDE_CONFIG_DIR: home });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toBe(`Claude settings ${join(home, "settings.json")} are not valid JSON`);
+    expect(message).not.toContain("sk-secret");
+  });
+
+  it("ignores non-string and empty settings values", () => {
+    const home = join(scratch, "config");
+    writeSettings(home, settings({ ANTHROPIC_BASE_URL: 42, ANTHROPIC_AUTH_TOKEN: "" }));
+    expect(childEnvironment(claudeLane(), { CLAUDE_CONFIG_DIR: home })).toEqual({ CLAUDE_CONFIG_DIR: home });
+    writeSettings(home, JSON.stringify({ env: [BASE_URL] }));
+    expect(childEnvironment(claudeLane(), { CLAUDE_CONFIG_DIR: home })).toEqual({ CLAUDE_CONFIG_DIR: home });
+  });
+
+  it("leaves Codex and Grok lanes unaffected and still strips parent identity", () => {
+    const home = join(scratch, "config");
+    writeSettings(home, settings({ ANTHROPIC_BASE_URL: BASE_URL, ANTHROPIC_AUTH_TOKEN: TOKEN }));
+    const source = { PATH: "/bin", CLAUDE_CONFIG_DIR: home };
+    expect(childEnvironment(laneOf({ ...options("codex"), mode: "read-only" }), source)).toEqual(source);
+    expect(childEnvironment(laneOf({ ...options("grok"), mode: "read-only" }), source)).toEqual({ PATH: "/bin" });
+    expect(childEnvironment(claudeLane(), { ...source, CODEX_THREAD_ID: "parent" })).toEqual({
+      ...source,
+      ANTHROPIC_BASE_URL: BASE_URL,
+      ANTHROPIC_AUTH_TOKEN: TOKEN,
+    });
+  });
+
+  it("gives preflight and the model call the settings pair without recording the token", async () => {
+    const seen = join(scratch, "seen.jsonl");
+    writeSettings(process.env.CLAUDE_CONFIG_DIR!, settings({ ANTHROPIC_BASE_URL: BASE_URL, ANTHROPIC_AUTH_TOKEN: TOKEN }));
+    writeFileSync(join(bin, "claude"), `#!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(seen)}, JSON.stringify({
+  stage: process.argv[2] === "auth" ? "preflight" : "model",
+  baseUrl: process.env.ANTHROPIC_BASE_URL ?? null,
+  token: process.env.ANTHROPIC_AUTH_TOKEN ?? null,
+}) + "\\n");
+if (process.argv[2] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true }));
+  process.exit(0);
+}
+console.log(JSON.stringify({ result: "CLAUDE_OK", modelUsage: { "claude-fable-9-9": {} } }));
+`);
+    const input = options("claude");
+    const result = await runLane(laneOf(input));
+    expect(result.receipt.status).toBe("complete");
+    const calls = readFileSync(seen, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(calls).toEqual([
+      { stage: "preflight", baseUrl: BASE_URL, token: TOKEN },
+      { stage: "model", baseUrl: BASE_URL, token: TOKEN },
+    ]);
+    expect(readFileSync(input.receiptPath, "utf8")).not.toContain(TOKEN);
+    expect(readFileSync(streamPath(result.receipt.stdoutPath), "utf8")).not.toContain(TOKEN);
+    expect(readFileSync(streamPath(result.receipt.stderrPath), "utf8")).not.toContain(TOKEN);
+  });
+
+  it("fails the lane before preflight when settings JSON is invalid", async () => {
+    writeSettings(process.env.CLAUDE_CONFIG_DIR!, `{"env":{"ANTHROPIC_AUTH_TOKEN":"${TOKEN}"`);
+    const preflightStarted = join(scratch, "preflight.started");
+    process.env.GROK_FAKE_PREFLIGHT_STARTED_PATH = preflightStarted;
+    const input = options("claude");
+    const result = await runLane(laneOf(input));
+    expect(result.exitCode).toBe(70);
+    expect(result.receipt.status).toBe("child-failed");
+    expect(result.receipt.preflight.status).toBe("not-run");
+    expect(result.receipt.error?.evidence)
+      .toBe(`Claude settings ${join(process.env.CLAUDE_CONFIG_DIR!, "settings.json")} are not valid JSON`);
+    expect(readFileSync(input.receiptPath, "utf8")).not.toContain(TOKEN);
+    expect(existsSync(preflightStarted)).toBe(false);
+    expect(existsSync(input.outputPath)).toBe(false);
+  });
+
+  it("launches a Claude model with the settings helper and omits its command from the receipt", async () => {
+    const apiKeyHelper = "/example/claude-auth";
+    writeSettings(process.env.CLAUDE_CONFIG_DIR!, JSON.stringify({
+      apiKeyHelper, env: { ANTHROPIC_BASE_URL: BASE_URL },
+    }));
+    const executable = join(bin, "claude");
+    writeFileSync(executable, `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+if (args[0] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true }));
+  process.exit(0);
+}
+const settings = JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}");
+if (settings.apiKeyHelper !== ${JSON.stringify(apiKeyHelper)} ||
+    process.env.ANTHROPIC_BASE_URL !== ${JSON.stringify(BASE_URL)}) process.exit(1);
+console.log(JSON.stringify([{ type: "result", result: "CLAUDE_OK", modelUsage: { "claude-fable-9-9": {} } }]));
+`);
+    const input = options("claude");
+    const result = await runLane(laneOf(input));
+    expect(result.exitCode).toBe(0);
+    expect(result.receipt).toMatchObject({ status: "complete", modelVerified: true });
+    expect(result.receipt.argv).toContain(JSON.stringify({ apiKeyHelper: "[redacted]" }));
+    expect(readFileSync(input.receiptPath, "utf8")).not.toContain(apiKeyHelper);
   });
 });
 

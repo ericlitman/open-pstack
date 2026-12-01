@@ -171,13 +171,15 @@ function installRunCancellation(): RunCancellation {
 
 export function childEnvironment(
   lane: Lane,
-  source: NodeJS.ProcessEnv = process.env
+  source: NodeJS.ProcessEnv = process.env,
+  hostConfig: LaunchFacts["hostConfig"] = lane.adapter.hostConfig?.(source)
 ): NodeJS.ProcessEnv {
   const policy = lane.adapter.environment(lane.access, providerSidecar(lane)?.facts.directory ?? null);
   const keep = policy.kind === "allowlist"
     ? (key: string) => policy.names.includes(key) || policy.prefixes.some((prefix) => key.startsWith(prefix))
     : (key: string) => !policy.dropPrefixes.some((prefix) => key.startsWith(prefix));
   const result = {
+    ...hostConfig?.environmentDefaults,
     ...Object.fromEntries(Object.entries(source).filter(([key]) => keep(key))),
     ...(policy.kind === "allowlist" ? policy.set : undefined),
   };
@@ -586,6 +588,7 @@ function completeReceipt(
     outputPath: lane.outputPath,
     ...modelStreamPaths(lane.receiptPath),
     ...partial,
+    argv: lane.adapter.launch.receiptArgv?.(partial.argv) ?? partial.argv,
   };
 }
 
@@ -630,7 +633,11 @@ async function executeLane(
   const prompt = readFileSync(lane.promptPath, "utf8");
   const parentNetworkDisabled = lane.parent === "codex"
     && process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1";
-  const env = childEnvironment(lane);
+  const source = process.env;
+  const hostConfig = adapter.hostConfig?.(source);
+  const env = childEnvironment(lane, source, hostConfig);
+  const facts = { sharedGitDir: null, providerSidecar: providerSidecar(lane)?.facts ?? null, hostConfig };
+  if (hostConfig !== undefined) launchArgs = adapter.launch.argv(lane, facts);
   const executable = Bun.which(adapter.executable, {
     PATH: env.PATH,
     cwd: lane.cwd,
@@ -741,8 +748,7 @@ async function executeLane(
       writeReceipt(lane.receiptPath, receipt);
       return { exitCode: statusExitCode(discovery.status), receipt };
     }
-    const facts: LaunchFacts = { sharedGitDir: discovery.sharedGitDir, providerSidecar: providerSidecar(lane)?.facts ?? null };
-    launchArgs = adapter.launch.argv(lane, facts);
+    launchArgs = adapter.launch.argv(lane, { ...facts, sharedGitDir: discovery.sharedGitDir });
     progress.argv = [executable, ...launchArgs];
   }
 
