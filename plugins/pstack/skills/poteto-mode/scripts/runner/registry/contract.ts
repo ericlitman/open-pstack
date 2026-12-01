@@ -117,7 +117,7 @@ export interface ProviderSidecar {
 export interface ProviderAdapter {
   readonly id: string;
   readonly executable: string;
-  readonly effortIn: "flag" | "model-id" | "config";
+  readonly effortIn: "flag" | "model-id" | "model-variant" | "config";
   readonly preflight: {
     argv(lane: Lane, sidecar: LaunchFacts["providerSidecar"]): readonly string[];
     readonly retryAfterUnauthenticatedMs: number | null;

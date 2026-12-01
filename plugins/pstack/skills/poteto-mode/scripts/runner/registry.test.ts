@@ -149,14 +149,17 @@ describe("registry data", () => {
     const routes = renderCatalog(REGISTRY).content.split("\n## Routes\n")[1]!.split("\n## ")[0]!;
     for (const adapter of REGISTRY.adapters) {
       const cells = routes.split("\n").find((line) => line.startsWith(`| ${adapter.id} |`))!.split(" | ");
-      expect(cells.slice(1, 4)).toEqual([
+      expect(cells.slice(1, 5)).toEqual([
         adapter.id === "claude" ? "native `Agent`" : "external runner",
         adapter.id === "codex" ? "native `spawn_agent`" : "external runner",
         adapter.id === "grok"
           ? "explicit descriptor: external runner; `inherit-parent`, `auto`: native `spawn_subagent`"
           : "external runner",
+        adapter.id === "opencode"
+          ? "explicit descriptor: external runner; `inherit-parent`, `auto`: native `subagent`"
+          : "external runner",
       ]);
-      expect(routes).toContain("| Provider | Claude Code parent | Codex parent | Grok parent |");
+      expect(routes).toContain("| Provider | Claude Code parent | Codex parent | Grok parent | OpenCode parent |");
     }
   });
 });
@@ -188,7 +191,7 @@ describe("generated files", () => {
     const dir = root();
     writeGenerated(REGISTRY, dir);
     const first = files(dir);
-    expect(Object.keys(first)).toContain(CATALOG_PATH);
+    expect(Object.keys(first).map((path) => path.replaceAll("\\", "/"))).toContain(CATALOG_PATH);
     writeGenerated(REGISTRY, dir);
     expect(files(dir)).toEqual(first);
     expect(main(["--check"], dir)).toBe(0);
@@ -243,8 +246,9 @@ describe("hand-written dispatch and setup rules", () => {
     expect(native).toContain("match the descriptor's `(provider, model)` to one model-matrix row");
     expect(native).toContain("`pstack-<family>-<effort>`");
     expect(native).toContain("`spawn_subagent`");
+    expect(native).toContain("`subagent`");
     expect(native).toContain("A headless Grok parent uses auto mode");
-    expect(dispatch).toContain("--parent <claude|codex|grok>");
+    expect(dispatch).toContain("--parent <claude|codex|grok|opencode>");
   });
 
   it("normalizes rolling-alias pins and keeps predecessors before any runtime route", () => {
@@ -563,7 +567,7 @@ describe("resolveLane", () => {
     expect(() => resolveLane(request({ parent: "claude" })))
       .toThrow("provider claude is native to parent claude; use the parent subagent primitive");
     expect(() => resolveLane(request({ provider: "kiro" }))).toThrow("provider must be one of: claude, codex, grok, devin, opencode, dsh, amp, agy, cursor, muse");
-    expect(() => resolveLane(request({ parent: "kiro" }))).toThrow("parent must be one of: claude, codex, grok");
+    expect(() => resolveLane(request({ parent: "kiro" }))).toThrow("parent must be one of: claude, codex, grok, opencode");
     expect(() => resolveLane(request({ mode: "full" }))).toThrow("mode must be one of: read-only, isolated-write");
     expect(() => resolveLane(request({ model: " " }))).toThrow("model is required");
   });
@@ -608,11 +612,11 @@ describe("module boundaries", () => {
   it("imports providers/* only from registry/providers.ts outside providers/", () => {
     const providers = join(RUNNER, "providers");
     const importers = sources(RUNNER)
-      .filter((path) => !path.startsWith(`${providers}/`))
+      .filter((path) => relative(providers, path).startsWith(".."))
       .filter((path) => [...readFileSync(path, "utf8").matchAll(/from\s+"([^"]+)"/g)]
         .some(([, specifier]) => specifier!.startsWith(".")
-          && resolve(dirname(path), specifier!).startsWith(`${providers}/`)))
-      .map((path) => relative(RUNNER, path));
+          && !relative(providers, resolve(dirname(path), specifier!)).startsWith("..")))
+      .map((path) => relative(RUNNER, path).replaceAll("\\", "/"));
     expect(importers).toEqual(["registry/providers.ts"]);
   });
 

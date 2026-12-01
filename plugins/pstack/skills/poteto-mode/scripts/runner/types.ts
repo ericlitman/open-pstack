@@ -30,6 +30,12 @@ export const PARENTS = {
     explicitLaneRoute: "runner",
     identity: ["GROK_SESSION_ID", "GROK_AGENT"],
   },
+  opencode: {
+    harness: "OpenCode",
+    native: "subagent",
+    explicitLaneRoute: "runner",
+    identity: ["OPENCODE_SESSION_ID", "OPENCODE"],
+  },
 } as const;
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra", "default"] as const;
 export const ACCESS_MODES = ["read-only", "isolated-write"] as const;

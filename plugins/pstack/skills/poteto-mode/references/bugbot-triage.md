@@ -2,6 +2,8 @@
 
 Use this reference when the Babysit playbook (`../playbooks/babysit.md`) handles Bugbot or review-automation comments. The goal is not to ignore Bugbot by default. The goal is to stop treating every comment as a required code change.
 
+pstack does not launch, request, or wait for Bugbot. It only triages comments Bugbot has already left, and setup never invokes Bugbot.
+
 ## Decision rubric
 
 Classify each Bugbot thread before acting:

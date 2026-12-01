@@ -18,20 +18,22 @@ const preflight = (exitCode: number, stdout: string, stderr = "", request: Parti
 const event = (type: string, part: Record<string, unknown> = {}) => JSON.stringify({ type, timestamp: 1, sessionID: "ses_x", part });
 
 describe("opencode launch", () => {
-  it("runs the pinned model and variant with a fixed title and the ERROR log on stderr", () => {
+  it("runs the pinned model and variant with a fixed title and the error log on stderr", () => {
     expect(opencode.launch.argv(lane(), testFacts(opencode))).toEqual([
-      "run", "--pure", "--agent", "build", "--format", "json", "--title", "pstack-lane", "--print-logs", "--log-level", "ERROR",
-      "-m", MODEL, "--variant", "high",
+      "run", "--auto", "--agent", "build", "--format", "json", "--title", "pstack-lane", "--print-logs", "--log-level", "error",
+      "-m", `${MODEL}#high`,
     ]);
     expect(opencode.launch.argv(lane({ effort: "default", model: "openrouter/deepseek/deepseek-v4-pro" }), testFacts(opencode)))
-      .toEqual(["run", "--pure", "--agent", "build", "--format", "json", "--title", "pstack-lane", "--print-logs", "--log-level", "ERROR", "-m", "openrouter/deepseek/deepseek-v4-pro"]);
+      .toEqual(["run", "--auto", "--agent", "build", "--format", "json", "--title", "pstack-lane", "--print-logs", "--log-level", "error", "-m", "openrouter/deepseek/deepseek-v4-pro"]);
   });
 
-  it("allows bash, edit and write only for an opted-in writer, and refuses a bounded writer and efforts the family does not list", () => {
+  it("allows shell and edit only for an opted-in writer, and refuses a bounded writer and efforts the family does not list", () => {
     const writer = lane({ mode: "isolated-write", writerSandbox: "full-access" });
-    expect(JSON.parse(opencode.launch.sidecar!.config!.content(writer)).permission).toEqual({
-      "*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow", todowrite: "allow", bash: "allow", edit: "allow", write: "allow",
-    });
+    expect(JSON.parse(opencode.launch.sidecar!.config!.content(writer)).permissions).toEqual([
+      { action: "*", resource: "*", effect: "deny" },
+      ...["read", "glob", "grep", "list", "todowrite", "shell", "bash", "edit", "write", "patch"]
+        .map((action) => ({ action, resource: "*", effect: "allow" })),
+    ]);
     expect(opencode.launch.argv(writer, testFacts(opencode))).toEqual(opencode.launch.argv(lane(), testFacts(opencode)));
     expect(() => lane({ mode: "isolated-write" }))
       .toThrow("provider opencode does not support isolated-write; it supports only: read-only, isolated-write-full-access");
@@ -47,7 +49,10 @@ describe("opencode launch", () => {
       autoupdate: false,
       snapshot: false,
       instructions: [],
-      permission: { "*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow", todowrite: "allow" },
+      permissions: [
+        { action: "*", resource: "*", effect: "deny" },
+        ...["read", "glob", "grep", "list", "todowrite"].map((action) => ({ action, resource: "*", effect: "allow" })),
+      ],
     });
   });
 
@@ -72,9 +77,9 @@ describe("opencode launch", () => {
 });
 
 describe("opencode preflight", () => {
-  it("asks the model's provider and passes only when the model is listed", () => {
-    expect(opencode.preflight.argv(lane(), null)).toEqual(["models", "opencode"]);
-    expect(opencode.preflight.argv(lane({ model: "openrouter/deepseek/deepseek-v4-pro" }), null)).toEqual(["models", "openrouter"]);
+  it("lists every configured model and passes only when the pinned model is listed", () => {
+    expect(opencode.preflight.argv(lane(), null)).toEqual(["models"]);
+    expect(opencode.preflight.argv(lane({ model: "openrouter/deepseek/deepseek-v4-pro" }), null)).toEqual(["models"]);
     expect(preflight(0, fixture("models-opencode-gate-env.txt"))).toEqual({ kind: "passed", evidence: `model ${MODEL} listed` });
     expect(preflight(0, fixture("models-opencode-gate-env.txt"), "", { model: "opencode/deepseek-v4.1-flash" }))
       .toEqual({ kind: "unavailable-model" });

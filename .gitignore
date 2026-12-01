@@ -12,4 +12,6 @@ plugins/pstack/skills/poteto-mode/scripts/node_modules/
 
 plugins/pstack/skills/statechart/scripts/node_modules/
 
+plugins/pstack/node_modules/
+
 __pycache__/

@@ -3,6 +3,22 @@
 Open Pstack lands on green: Mergify merges a ready PR to main once verify and exact-head live-gate pass and no review thread is unresolved, and a workflow resolves Unfret's own threads. A PR that touches `.github/` or the Mergify config also waits for Unfret, and workflow changes require operator queueing.
 This port applies the Cursor → Claude Code substitutions in skill bodies. Earlier drafts left them flagged; this revision resolves them. A later pass added a Codex build that shares the same skills; see [Codex port](#codex-port) below.
 
+## 1.22.0 adds OpenCode as a parent harness
+
+Open Pstack 1.22.0 keeps the Cursor pstack 0.15.36 sync. Default roles and panels are unchanged.
+
+**OpenCode is a parent harness.** The port adds `opencode` to `PARENTS` with `native: "subagent"` and `explicitLaneRoute: "runner"`. A native `inherit-parent` or `auto` lane calls OpenCode's `subagent` tool with `agent: "poteto-agent"` and inherits the parent session's model. Every explicit descriptor, including every `opencode:*` descriptor, uses the runner with `--parent opencode`, whose receipt proves the served model. The runner's route table now has an OpenCode parent column, and `pstack-runner` accepts `--parent opencode`.
+
+**One package, two OpenCode lines.** `plugins/pstack/package.json` exposes the OpenCode server plugin at `opencode/index.ts`, and one default export serves both versions: OpenCode 2.4 calls `setup`, which imports the v2 client inside the call, and OpenCode 1.19 calls `server`, which returns v1 hooks. On 2.x the plugin reads the shared `skills/` tree and registers each `SKILL.md` by its directory ID, maps `disable-model-invocation: true` and `user-invocable: false` to `opencode/autoinvoke: false`, registers `poteto-agent` and `comment-sicko` as model-free subagents, adds `/pstack/poteto-mode` and `/pstack/setup-pstack`, appends the OpenCode startup context to a session's first model call, and appends `<config-home>/pstack-models.md` to each model call. On 1.x the same plugin appends the skill root to `skills.paths`, where 1.x exposes each skill as a slash command and has no skill tool, registers the same two subagents, and pushes a 1.x brief plus the model sheet through `experimental.chat.system.transform`. The skill bodies are not forked. Install 2.x with an `opencode.jsonc` `plugins` entry or `opencode plugin add 'github:<owner>/open-pstack#main::path:plugins/pstack'`; install 1.x by pointing the singular `plugin` array at the package directory, because its `plugin add` installs npm modules only.
+
+**OpenCode provider updated to V2.** OpenCode 2.4.0 dropped `--pure` and `--variant`, takes the effort as the model's `#variant`, and lists every configured model with `opencode models`. The adapter now passes `--auto`, `-m <provider/model>#<effort>`, and matches the exact model line without a provider argument. The run-owned config uses V2's ordered `permissions` rules. The 1.19.1 provider notes remain for the sandbox measurements.
+
+**Docs and setup.** `codex-tools.md` gains an OpenCode column, an OpenCode config home (`OPENCODE_CONFIG_DIR`, then `XDG_CONFIG_HOME/opencode`, then `$HOME/.config/opencode`), a transcript fallback, reflect copy paths, and a Waits on OpenCode section. `provider-dispatch.md` gains the OpenCode parent route, T3 runtime sentence, native lane, external lane, and read-only/writer mapping. `setup-pstack` writes the OpenCode sheet and probes native and external lanes through the same steps. Skill bodies that named Claude-only transcript, `loop`, MCP, driver, or project-skill paths now name the OpenCode path or tool beside them. The README, `docs/reference.md`, `AGENTS.md`, `UPSTREAM.md` and `NOTICE.md` name OpenCode.
+
+**Bugbot is detection-only.** pstack never launches, requests, or waits for Bugbot, and setup never calls it. `watch-pr` only annotates Bugbot comments that already exist, and a PR with no Bugbot comments is zero Bugbot passes. A regression test fails if plugin code, setup, or a playbook names a Bugbot command.
+
+**Not applied.** No Cursor content changes in this release. The Slack and GitHub triage surfaces this repository uses are unchanged; `.agents/triage-backlog.md` records GitHub Issues as the tracker, and pstack has no Slack integration to port.
+
 ## 1.21.0 adds Grok as a parent harness
 
 Open Pstack 1.21.0 keeps the Cursor pstack 0.15.36 sync. Default roles and panels are unchanged.
