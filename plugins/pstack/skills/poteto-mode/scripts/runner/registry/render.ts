@@ -19,6 +19,7 @@ const GROK_AGENTS = ["poteto-agent", "comment-sicko"] as const;
 
 const SHEET_HEADER = [
   "# pstack model configuration",
+  "# defaults: 3",
   "",
   "Provider-qualified per-role choices. Read the installed pstack provider-dispatch reference before dispatching a configured role. Every documented role remains present. `inherit-parent` and `auto` use the parent model natively and still count as one panel lane.",
 ];
