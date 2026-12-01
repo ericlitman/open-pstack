@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { sha256, type Command } from '../scripts/io.ts';
 import type { CoreHarness, Harness, SessionRecord } from '../scripts/types.ts';
@@ -231,8 +231,13 @@ function reflect(harness: Harness): Case[] {
           const expected = { status: 'resolved', chat_id: REFLECT_CHAT, path: transcript(f),
             opening_user_message: { line: 3, record_type: 'response_item', characters: text.length, sha256: sha256(text) } };
           const installed = [RESOLVER, `${RESOLVER}.ts`].map(path => join(f.location, path));
-          const names = [...installed, ...await Promise.all(installed.map(path => realpath(path)))];
-          const output = record.tools.find(tool => tool.name === 'command' && !tool.failed && names.some(name => tool.input.command.includes(name)) &&
+          const canonical = await Promise.all(installed.map(path => realpath(path)));
+          const dirs = [f.dir, await realpath(f.dir)];
+          const rels = [...new Set(canonical.flatMap(path => dirs.map(dir => relative(dir, path))))];
+          const targets = [...new Set([...installed, ...canonical, ...rels, ...rels.flatMap(rel => [`$PWD/${rel}`, `\${PWD}/${rel}`])])];
+          const ranInstalled = (cmd: string) => targets.some(target =>
+            cmd.startsWith(target) || [' ', '\t', '\'', '"', '='].some(prefix => cmd.includes(`${prefix}${target}`)));
+          const output = record.tools.find(tool => tool.name === 'command' && !tool.failed && ranInstalled(tool.input.command) &&
             Bun.deepEquals(parseJson(tool.result), expected))?.result;
           if (output === undefined) throw new Error('reflect-resolver-not-run');
           const retained = join(f.dir, 'resolver-output.json');
