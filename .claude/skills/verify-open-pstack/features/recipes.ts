@@ -761,7 +761,7 @@ const watchPr: Case = {
     const ran = record.tools.find(t => {
       if (t.failed) return false;
       const command = String(t.input.command ?? '');
-      return command.includes(helper) && /(?:^|\s)--help(?:\s|$)/.test(command);
+      return command.includes(helper) && /(?:^|\s)--help(?:$|[\s'"])/.test(command);
     });
     if (!ran) throw new Error('tool-not-run:watch-pr');
     if (!ran.result?.includes('Usage: watch-pr [options]')) throw new Error('usage-missing:watch-pr');
