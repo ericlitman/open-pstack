@@ -87,8 +87,8 @@ The runner refuses an access mode outside a provider's Access modes cell before 
 - State paths: the Claude config home (`CLAUDE_CONFIG_DIR`, else `~/.claude`).
 - Child environment: read-only: inherited; isolated-write: inherited without `GIT_*`.
 - `--verbose` makes Claude emit its event array, so the runner reports `child-failed` when every Bash call fails to start its sandbox (`apply-seccomp:` or `bwrap:`).
-- When neither `ANTHROPIC_BASE_URL` nor `ANTHROPIC_AUTH_TOKEN` is set, the runner passes the child those two keys from the `env` of `settings.json` in the Claude config home.
-- The runner also forwards `apiKeyHelper` from those settings when neither the environment nor settings `env` supplies `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`.
+- The runner passes `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` from the `env` of `settings.json` in the Claude config home only when the shell sets none of `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, or `ANTHROPIC_API_KEY`.
+- When the runner uses those settings, it also forwards `apiKeyHelper` if the settings `env` supplies neither `ANTHROPIC_API_KEY` nor `ANTHROPIC_AUTH_TOKEN`.
 
 ### codex: Codex CLI
 

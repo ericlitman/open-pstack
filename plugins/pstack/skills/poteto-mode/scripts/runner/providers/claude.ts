@@ -106,12 +106,11 @@ function sandboxStartFailure(events: readonly unknown[]): string | null {
     .filter((event) => event?.type === "user")
     .flatMap((event) => blocks(event, "tool_result"))
     .filter((block) => bashIds.has(block.tool_use_id));
-  if (bashResults.length === 0 || bashResults.some((block) => block.is_error !== true)) return null;
-  for (const block of bashResults) {
-    const line = SANDBOX_START_FAILURE.exec(resultText(block.content))?.[1];
-    if (line !== undefined) return evidence(line);
-  }
-  return null;
+  const [firstLine, ...remainingLines] = bashResults.map((block) =>
+    block.is_error === true ? SANDBOX_START_FAILURE.exec(resultText(block.content))?.[1] : undefined
+  );
+  if (firstLine === undefined || remainingLines.some((line) => line === undefined)) return null;
+  return evidence(firstLine);
 }
 
 function parse(stdout: string, lane: Lane): ParseResult {
@@ -194,14 +193,14 @@ function connectionDefaults(env: JsonObject | null): Record<string, string> {
 
 // `--setting-sources project` excludes the user settings, including gateway configuration.
 function hostConfig(source: NodeJS.ProcessEnv): LaunchHostConfig {
-  const useConnectionDefaults = !CONNECTION_KEYS.some((key) => source[key] !== undefined);
   const hasSourceAuth = AUTH_KEYS.some((key) => source[key] !== undefined);
-  const config = useConnectionDefaults || !hasSourceAuth ? readClaudeSettings(source) : null;
+  const useSettings = !hasSourceAuth && !CONNECTION_KEYS.some((key) => source[key] !== undefined);
+  const config = useSettings ? readClaudeSettings(source) : null;
   const env = object(config?.env);
   const hasSettingsAuth = AUTH_KEYS.some((key) => nullableString(env?.[key]) !== null);
-  const apiKeyHelper = hasSourceAuth || hasSettingsAuth ? null : nullableString(config?.apiKeyHelper);
+  const apiKeyHelper = hasSettingsAuth ? null : nullableString(config?.apiKeyHelper);
   return {
-    environmentDefaults: useConnectionDefaults ? connectionDefaults(env) : {},
+    environmentDefaults: connectionDefaults(env),
     settings: apiKeyHelper === null ? {} : { apiKeyHelper },
   };
 }
@@ -256,8 +255,8 @@ export const claude = adapter({
     statePaths: ["the Claude config home (`CLAUDE_CONFIG_DIR`, else `~/.claude`)"],
     notes: [
       "`--verbose` makes Claude emit its event array, so the runner reports `child-failed` when every Bash call fails to start its sandbox (`apply-seccomp:` or `bwrap:`).",
-      "When neither `ANTHROPIC_BASE_URL` nor `ANTHROPIC_AUTH_TOKEN` is set, the runner passes the child those two keys from the `env` of `settings.json` in the Claude config home.",
-      "The runner also forwards `apiKeyHelper` from those settings when neither the environment nor settings `env` supplies `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`.",
+      "The runner passes `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` from the `env` of `settings.json` in the Claude config home only when the shell sets none of `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, or `ANTHROPIC_API_KEY`.",
+      "When the runner uses those settings, it also forwards `apiKeyHelper` if the settings `env` supplies neither `ANTHROPIC_API_KEY` nor `ANTHROPIC_AUTH_TOKEN`.",
     ],
   },
 });

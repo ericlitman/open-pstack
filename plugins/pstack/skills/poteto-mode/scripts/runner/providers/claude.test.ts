@@ -124,9 +124,21 @@ describe("claude launch authentication", () => {
     writeFileSync(join(configDir, "settings.json"), JSON.stringify(settings));
   }
 
-  it("passes the helper to a read-only child through inline settings", () => {
-    writeSettings({ apiKeyHelper, env: { ANTHROPIC_BASE_URL: "https://gateway.example" } });
+  it("passes the settings gateway and helper when the source has no connection or auth values", () => {
+    const env = { ANTHROPIC_BASE_URL: "https://gateway.example" };
+    writeSettings({ apiKeyHelper, env });
+    expect(claude.hostConfig?.(sourceEnv)?.environmentDefaults).toEqual(env);
     expect(launchSettings(argv({}, null, sourceEnv))).toEqual({ apiKeyHelper });
+  });
+
+  it("leaves the settings gateway, token, and helper out when the source has an API key", () => {
+    writeSettings({
+      apiKeyHelper,
+      env: { ANTHROPIC_BASE_URL: "https://gateway.example", ANTHROPIC_AUTH_TOKEN: "settings-token" },
+    });
+    const source = { ...sourceEnv, ANTHROPIC_API_KEY: "source-key" };
+    expect(claude.hostConfig?.(source)).toEqual({ environmentDefaults: {}, settings: {} });
+    expect(argv({}, null, source)).not.toContain("--settings");
   });
 
   it("merges helper and sandbox into one inline settings object for a writer", () => {
@@ -284,6 +296,19 @@ describe("claude Bash sandbox startup failure", () => {
       name: "mixed success and failure",
       events: [toolUse("b1"), toolResult("b1", seccomp), toolUse("b2"), toolResult("b2", "ok", false)],
       expected: { kind: "complete" },
+    },
+    {
+      name: "mixed sandbox startup failure and ordinary Bash error",
+      events: [
+        toolUse("b1"), toolResult("b1", seccomp),
+        toolUse("b2"), toolResult("b2", "Exit code 1\nno matches"),
+      ],
+      expected: { kind: "complete", text: terminal.result },
+    },
+    {
+      name: "two sandbox startup failures",
+      events: [toolUse("b1"), toolResult("b1", seccomp), toolUse("b2"), toolResult("b2", bwrap)],
+      expected: sandboxFailed(seccomp),
     },
     {
       name: "ordinary Bash error",
