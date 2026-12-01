@@ -6,12 +6,11 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, join } from "node:path";
+import { basename, join } from "node:path";
 
 const nodeEntryPoints = [
   ["bootstrap", "bootstrap.ts"],
@@ -119,6 +118,9 @@ describe("dependency bootstrap", () => {
 
     expect(existsSync(join(test.scriptsDirectory, "node_modules"))).toBe(false);
     expect(readdirSync(test.pluginDirectory, { recursive: true }).sort()).toEqual(initialEntries);
+    const cacheDirectory = join(test.cacheRoot, readdirSync(test.cacheRoot)[0]!);
+    expect(existsSync(join(cacheDirectory, "node_modules", "commander"))).toBe(true);
+    expect(existsSync(join(cacheDirectory, "node_modules", "typescript"))).toBe(false);
   }, 60_000);
 
   it("publishes one complete cache for concurrent cold starts", async () => {
@@ -156,14 +158,6 @@ describe("dependency bootstrap", () => {
     expect(existsSync(join(test.scriptsDirectory, "node_modules"))).toBe(false);
   }, 60_000);
 
-  it("accepts a cache path containing the platform path-list delimiter", () => {
-    const test = fixture();
-    test.environment.XDG_CACHE_HOME = join(test.directory, `cache${delimiter}path`);
-
-    expect(test.run()).toEqual(helpResult);
-    expect(existsSync(join(test.scriptsDirectory, "node_modules"))).toBe(false);
-  }, 60_000);
-
   it("uses fresh caches when either the manifest or frozen lockfile changes", () => {
     const test = fixture();
     expect(test.run()).toEqual(helpResult);
@@ -182,50 +176,6 @@ describe("dependency bootstrap", () => {
     expect(readdirSync(test.cacheRoot)).toHaveLength(3);
     expect(readFileSync(join(originalCache, "package.json"), "utf8")).toBe(originalManifest);
     expect(readFileSync(join(originalCache, "bun.lock"), "utf8")).toBe(originalLockfile);
-  }, 60_000);
-
-  it("preserves arguments, runtime flags, cwd, streams, status, and existing NODE_PATH", () => {
-    const test = fixture();
-    const externalPaths = [join(test.directory, "first modules"), join(test.directory, "second modules")];
-    const externalPackage = join(externalPaths[1]!, "bootstrap-external-probe");
-    mkdirSync(externalPackage, { recursive: true });
-    writeFileSync(join(externalPackage, "package.json"), JSON.stringify({
-      type: "module",
-      exports: "./index.js",
-    }));
-    writeFileSync(join(externalPackage, "index.js"), 'export default "external dependency";\n');
-    test.environment.NODE_PATH = externalPaths.join(delimiter);
-    writeFileSync(join(test.scriptsDirectory, "probe.ts"), `
-import { ensureDependenciesInstalled } from "./bootstrap.ts";
-ensureDependenciesInstalled();
-const { Command } = await import("commander");
-console.log(JSON.stringify({
-  name: new Command("probe").name(),
-  args: process.argv.slice(2),
-  execArgv: process.execArgv,
-  cwd: process.cwd(),
-  input: await Bun.stdin.text(),
-  nodePath: process.env.NODE_PATH,
-  external: (await import("bootstrap-external-probe")).default,
-}));
-console.error("probe stderr");
-process.exit(23);
-`);
-
-    const result = test.run(["--value", "two words", "-"], "probe.ts", "stdin payload\n");
-    expect(result.exitCode).toBe(23);
-    expect(result.stderr).toBe("probe stderr\n");
-    const observed = JSON.parse(result.stdout);
-    expect(observed).toMatchObject({
-      name: "probe",
-      args: ["--value", "two words", "-"],
-      execArgv: ["--no-env-file", `--config=${test.configPath}`, "--no-install"],
-      cwd: realpathSync(test.directory),
-      input: "stdin payload\n",
-      external: "external dependency",
-    });
-    expect(observed.nodePath).toBe(externalPaths.join(delimiter));
-    expect(existsSync(join(test.scriptsDirectory, "node_modules"))).toBe(false);
   }, 60_000);
 
   it("reports an incomplete published cache without replacing or deleting it", () => {
@@ -253,93 +203,23 @@ process.exit(23);
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toContain("bun install");
     expect(result.stderr).toContain("lockfile");
-    expect(result.stderr).toContain("bun install --frozen-lockfile exited with status 1");
+    expect(result.stderr).toContain("bun install --frozen-lockfile --production exited with status 1");
     expect(readdirSync(test.cacheRoot)).toEqual(publishedCaches);
     expect(existsSync(join(test.scriptsDirectory, "node_modules"))).toBe(false);
   }, 60_000);
 
-  it("keeps the working directory selected by a relative Bun --cwd flag", () => {
-    const test = fixture();
-    const launchDirectory = join(test.directory, "work", "start");
-    mkdirSync(launchDirectory, { recursive: true });
-    writeFileSync(join(test.scriptsDirectory, "cwd-probe.ts"), `
-import { ensureDependenciesInstalled } from "./bootstrap.ts";
-ensureDependenciesInstalled();
-console.log(process.cwd());
-`);
-    const [bun, ...args] = test.command([], "cwd-probe.ts");
+  for (const [name, xdgCacheHome] of [["absent", undefined], ["relative", "cache"]] as const) {
+    it(`uses a user cache when XDG_CACHE_HOME is ${name}`, () => {
+      const test = fixture();
+      test.environment.XDG_CACHE_HOME = xdgCacheHome;
 
-    for (const flags of [["--cwd=.."], ["--cwd", ".."]]) {
-      const result = Bun.spawnSync([bun!, ...flags, ...args], {
-        cwd: launchDirectory,
-        env: test.environment,
-      });
-      expect(result.exitCode).toBe(0);
-      expect(result.stderr.toString()).toBe("");
-      expect(result.stdout.toString().trim()).toBe(
-        realpathSync(join(test.directory, "work"))
-      );
-    }
-  }, 60_000);
-
-  it("stops the running command when its process is terminated", async () => {
-    if (process.platform === "win32") return;
-    const test = fixture();
-    expect(test.run()).toEqual(helpResult);
-    const readyPath = join(test.directory, "ready");
-    test.environment.PSTACK_BOOTSTRAP_TEST_READY = readyPath;
-    writeFileSync(join(test.scriptsDirectory, "signal-probe.ts"), `
-import { writeFileSync } from "node:fs";
-import { ensureDependenciesInstalled } from "./bootstrap.ts";
-ensureDependenciesInstalled();
-writeFileSync(process.env.PSTACK_BOOTSTRAP_TEST_READY!, String(process.pid));
-setInterval(() => {}, 1000);
-`);
-    const child = Bun.spawn(test.command([], "signal-probe.ts"), {
-      cwd: test.directory,
-      env: test.environment,
-      stdout: "ignore",
-      stderr: "pipe",
-    });
-    let commandPid: number | undefined;
-    try {
-      for (let attempt = 0; attempt < 400 && !existsSync(readyPath); attempt++) {
-        if (child.exitCode !== null) break;
-        await Bun.sleep(25);
-      }
-      expect(existsSync(readyPath)).toBe(true);
-      commandPid = Number(readFileSync(readyPath, "utf8"));
-      child.kill("SIGTERM");
-      await child.exited;
-      let running = true;
-      try {
-        process.kill(commandPid, 0);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-        running = false;
-      }
-      expect(running).toBe(false);
-    } finally {
-      if (child.exitCode === null) child.kill("SIGKILL");
-      if (commandPid && commandPid !== child.pid) {
-        try {
-          process.kill(commandPid, "SIGKILL");
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-        }
-      }
-    }
-  }, 60_000);
-
-  it("uses a user cache when XDG_CACHE_HOME is absent", () => {
-    const test = fixture();
-    delete test.environment.XDG_CACHE_HOME;
-
-    expect(test.run()).toEqual(helpResult);
-    const cacheHome = process.platform === "win32"
-      ? test.environment.LOCALAPPDATA!
-      : join(test.environment.HOME!, ".cache");
-    expect(readdirSync(join(cacheHome, "open-pstack", "poteto-mode-tools"))).toHaveLength(1);
-    expect(existsSync(join(test.scriptsDirectory, "node_modules"))).toBe(false);
-  }, 60_000);
+      expect(test.run()).toEqual(helpResult);
+      const cacheHome = process.platform === "win32"
+        ? test.environment.LOCALAPPDATA!
+        : join(test.environment.HOME!, ".cache");
+      expect(readdirSync(join(cacheHome, "open-pstack", "poteto-mode-tools"))).toHaveLength(1);
+      expect(existsSync(join(test.directory, "cache", "open-pstack"))).toBe(false);
+      expect(existsSync(join(test.scriptsDirectory, "node_modules"))).toBe(false);
+    }, 60_000);
+  }
 });

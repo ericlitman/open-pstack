@@ -5,13 +5,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 if (typeof Bun === "undefined") {
   console.error(
@@ -23,24 +22,18 @@ if (typeof Bun === "undefined") {
 const scriptsDirectory = import.meta.dir;
 
 function dependencyCacheRoot(): string {
+  const xdgCacheHome = process.env.XDG_CACHE_HOME;
   const cacheHome =
-    process.env.XDG_CACHE_HOME ||
-    (process.platform === "win32"
-      ? process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local")
-      : join(homedir(), ".cache"));
+    xdgCacheHome && isAbsolute(xdgCacheHome)
+      ? xdgCacheHome
+      : process.platform === "win32"
+        ? process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local")
+        : join(homedir(), ".cache");
   return resolve(cacheHome, "open-pstack", "poteto-mode-tools");
 }
 
 function hasCommander(directory: string): boolean {
-  try {
-    const entry = Bun.resolveSync("commander", directory);
-    const commanderDirectory = realpathSync(
-      join(directory, "node_modules", "commander")
-    );
-    return realpathSync(entry).startsWith(commanderDirectory + sep);
-  } catch {
-    return false;
-  }
+  return existsSync(join(directory, "node_modules", "commander", "package.json"));
 }
 
 function installDependencies(
@@ -55,19 +48,19 @@ function installDependencies(
     writeFileSync(join(stagingDirectory, "package.json"), packageJson);
     writeFileSync(join(stagingDirectory, "bun.lock"), lockfile);
     const result = Bun.spawnSync(
-      [process.execPath, "install", "--frozen-lockfile"],
+      [process.execPath, "install", "--frozen-lockfile", "--production"],
       { cwd: stagingDirectory }
     );
     if (result.exitCode !== 0) {
       process.stdout.write(result.stdout);
       process.stderr.write(result.stderr);
       throw new Error(
-        `bun install --frozen-lockfile exited with status ${result.exitCode}`
+        `bun install --frozen-lockfile --production exited with status ${result.exitCode}`
       );
     }
     if (!hasCommander(stagingDirectory)) {
       throw new Error(
-        "bun install --frozen-lockfile completed without installing commander"
+        "bun install --frozen-lockfile --production completed without installing commander"
       );
     }
 
