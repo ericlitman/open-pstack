@@ -9,11 +9,11 @@ Model and provider facts for [`provider-dispatch.md`](provider-dispatch.md), whi
 | Family | Label | Provider | Model | Default effort | Selectable efforts | Claude-native agents | Status | Upstream pstack choice |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | fable | Fable | claude | fable | max | low medium high xhigh max | `pstack-fable-<effort>` | optional | - |
-| sol | GPT-6.1 Sol | codex | gpt-6.1-sol | max | low medium high xhigh max ultra | - | default | gpt-5.6-sol-max |
+| sol | GPT-6.2 Sol | codex | gpt-6.2-sol | xhigh | low medium high xhigh max ultra | - | default | gpt-5.6-sol-max |
 | grok | Grok 4.7 | grok | grok-4.7 | xhigh | low medium high xhigh max | - | default | grok-4.7-xhigh-fast |
 | opus | Opus | claude | opus | max | low medium high xhigh max | `pstack-opus-<effort>` | default | opus |
 | luna | GPT-6 Luna | codex | gpt-6-luna | max | low medium high xhigh max | - | optional | - |
-| astra | GPT-6 Astra | codex | gpt-6-astra | max | low medium high xhigh max ultra | - | optional | - |
+| astra | GPT-6.2 Astra | codex | gpt-6.2-astra | xhigh | low medium high xhigh max ultra | - | optional | - |
 | sonnet | Sonnet | claude | sonnet | max | low medium high xhigh max | `pstack-sonnet-<effort>` | optional | - |
 | opus-5-5 | Opus 5.5 | claude | claude-opus-5-5 | max | low medium high xhigh max | `pstack-opus-5-5-<effort>` | optional | claude-opus-5-5-xhigh |
 | haiku-5-5 | Haiku 5.5 | claude | claude-haiku-5-5 | max | low medium high xhigh max | `pstack-haiku-5-5-<effort>` | optional | - |
@@ -26,7 +26,9 @@ Model and provider facts for [`provider-dispatch.md`](provider-dispatch.md), whi
 | gemini-3.8-flash | Gemini 3.8 Flash (Antigravity) | agy | gemini-3.8-flash | high | low medium high | - | optional | - |
 | composer-2.5 | Composer 2.5 (Cursor) | cursor | composer-2.5 | default | default | - | optional | - |
 | gemini-3.7-flash | Gemini 3.7 Flash (Cursor) | cursor | gemini-3.7-flash | high | low medium high | - | optional | - |
-| muse-wonder-full-1.0 | Muse Wonder Full 1.0 | muse | muse-wonder-full-1.0 | max | low medium high xhigh max | - | optional | - |
+| muse-wonder-full-1.0 | Muse Wonder Full 1.0 | muse | muse-wonder-full-1.0 | xhigh | low medium high xhigh max | - | optional | - |
+| terra | GPT-6.1 Terra | codex | gpt-6.1-terra | xhigh | low medium high xhigh max ultra | - | optional | - |
+| gemini-4-neon | Gemini 4 Neon (Antigravity) | agy | gemini-4-neon | high | low medium high xhigh | - | optional | - |
 
 A family is `default` when a role default names it and `optional` otherwise. A Claude-native agent exists for each selectable effort of a Claude family.
 
@@ -46,13 +48,19 @@ Effort in the model ID: for these families the effort selects the CLI model, and
 | gemini-3.7-flash | low | `gemini-3.7-flash-low` |
 | gemini-3.7-flash | medium | `gemini-3.7-flash-medium` |
 | gemini-3.7-flash | high | `gemini-3.7-flash-high` |
+| gemini-4-neon | low | `gemini-4-neon-low` |
+| gemini-4-neon | medium | `gemini-4-neon-medium` |
+| gemini-4-neon | high | `gemini-4-neon-high` |
+| gemini-4-neon | xhigh | `gemini-4-neon-xhigh` |
 
 ## Kept predecessors and normalization
 
 | Provider | Kept model | Family | Current model | Selectable efforts |
 | --- | --- | --- | --- | --- |
-| codex | gpt-5.6-sol | sol | gpt-6.1-sol | low medium high xhigh max ultra |
+| codex | gpt-5.6-sol | sol | gpt-6.2-sol | low medium high xhigh max ultra |
+| codex | gpt-6.1-sol | sol | gpt-6.2-sol | low medium high xhigh max ultra |
 | grok | grok-4.6 | grok | grok-4.7 | low medium high xhigh max |
+| codex | gpt-6-astra | astra | gpt-6.2-astra | low medium high xhigh max ultra |
 
 Rolling aliases:
 
@@ -228,7 +236,7 @@ The runner refuses an access mode outside a provider's Access modes cell before 
 - Host prerequisites: none.
 - State paths: `~/.config/muse/` (the login in `auth.json`, which the CLI reads and refreshes, `settings.json` and `trust.json`); `~/.local/share/muse/` (the session index, model catalog cache, plugins, skills and runtime state it writes) and `~/Library/Application Support/Muse/` on macOS.
 - Child environment: only `PATH` `HOME` `USER` `LOGNAME` `SHELL` `TMPDIR` `LANG` `TERM` `COLORTERM` `TZ` `HTTP_PROXY` `HTTPS_PROXY` `NO_PROXY` `ALL_PROXY` `http_proxy` `https_proxy` `no_proxy` `all_proxy` `SSL_CERT_FILE` `SSL_CERT_DIR` `NODE_EXTRA_CA_CERTS` `META_API_KEY`, and variables starting with `LC_`, `XDG_`.
-- Measured with Muse Code 1.4.14 on macOS. Every flag in the argv is in the recorded `muse --help` and `muse exec --help`. A lane runs `exec --json --model <model> --prompt-file <prompt> --workspace <cwd> --worktree off --approval-mode never --approval-judge off` with web tools, reminders, `request_user_input`, foreign personal context and the session log turned off. The effort is `--reasoning-effort <effort>`, omitted for `default`; Muse also accepts `none` and `minimal`, which the runner does not offer. The parent owns the worktree, so Muse creates none. The registered family is Muse Wonder Full 1.0; a lane may also name any other Muse catalog model, such as `muse-spark-1.3`, as an unregistered pair.
+- Measured with Muse Code 1.4.14 on macOS and rechecked with Muse Code 1.4.25. Every flag in the argv is in the recorded `muse --help` and `muse exec --help`. A lane runs `exec --json --model <model> --prompt-file <prompt> --workspace <cwd> --worktree off --approval-mode never --approval-judge off` with web tools, reminders, `request_user_input`, foreign personal context and the session log turned off. The effort is `--reasoning-effort <effort>`, omitted for `default`; Muse 1.4.25 also accepts `none`, `minimal` and `ultra`, which the runner does not offer. The parent owns the worktree, so Muse creates none. The registered family is `muse-wonder-full-1.0` (Muse Wonder Full 1.0), with efforts `low` to `max` and a default of `xhigh`; a lane may also name any other Muse catalog model, such as `muse-spark-1.3`, as an unregistered pair.
 - A read-only lane adds `--disable-write --disable-shell`. The file-reading tools remain, and a write request fails with `writes are disabled for this session`.
 - No Muse writer is confined, so a writer needs the model sheet's opt-in (`isolated-write-full-access`); the runner refuses a bounded `isolated-write` lane before launch. An opted-in writer drops `--disable-write` and `--disable-shell` and keeps Muse's sandbox on. Measured in a linked worktree under the home directory, whose main repository and a sibling directory sat beside it: edits, shell writes and a Python run inside the worktree succeeded. The file tools refused every path outside the workspace (`absolute path is outside the workspace`, `path escapes workspace`) except the system temporary folders. The sandboxed shell failed outside the worktree with `Operation not permitted`, except that it wrote into the main repository's shared `.git`, `/tmp` and `$TMPDIR`. With `--disable-sandbox`, the file tools and the shell wrote into every outside target, so the runner never passes it.
 - With `--approval-mode never --approval-judge off`, a refused tool call returns its error to the model and the run continues. Muse reports `Agent delegation: auto unavailable: workspace is untrusted` on stderr, and the lane never passes `--trust-workspace`, so the workspace's skills and rules do not load.
@@ -248,18 +256,18 @@ The complete first-run sheet. A sheet that lacks a role uses that role's line he
 Provider-qualified per-role choices. Read the installed pstack provider-dispatch reference before dispatching a configured role. Every documented role remains present. `inherit-parent` and `auto` use the parent model natively and still count as one panel lane.
 
 feature, refactoring: grok:grok-4.7@xhigh
-bug-fix: codex:gpt-6.1-sol@max
-perf-issue: codex:gpt-6.1-sol@max
-hillclimb: codex:gpt-6.1-sol@max
+bug-fix: codex:gpt-6.2-sol@xhigh
+perf-issue: codex:gpt-6.2-sol@xhigh
+hillclimb: codex:gpt-6.2-sol@xhigh
 judgment and prose: claude:opus@max
 hardest tasks: claude:opus@max
 how explorer: grok:grok-4.7@xhigh
 how explainer: claude:opus@max
 why investigators, synthesizer: inherit-parent
 reflect tooling, judgment, divergent, synthesizer: inherit-parent
-arena runners: claude:opus@max, codex:gpt-6.1-sol@max, grok:grok-4.7@xhigh
-arena cross-judge pool: claude:opus@max, codex:gpt-6.1-sol@max, grok:grok-4.7@xhigh
+arena runners: claude:opus@max, codex:gpt-6.2-sol@xhigh, grok:grok-4.7@xhigh
+arena cross-judge pool: claude:opus@max, codex:gpt-6.2-sol@xhigh, grok:grok-4.7@xhigh
 swarm workers: grok:grok-4.7@xhigh
-architect runners: claude:opus@max, codex:gpt-6.1-sol@max, grok:grok-4.7@xhigh
-interrogate reviewers: claude:opus@max, codex:gpt-6.1-sol@max, grok:grok-4.7@xhigh
+architect runners: claude:opus@max, codex:gpt-6.2-sol@xhigh, grok:grok-4.7@xhigh
+interrogate reviewers: claude:opus@max, codex:gpt-6.2-sol@xhigh, grok:grok-4.7@xhigh
 ```

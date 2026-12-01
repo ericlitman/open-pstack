@@ -5,7 +5,13 @@ This port applies the Cursor → Claude Code substitutions in skill bodies. Earl
 
 ## Unreleased
 
-**Muse Wonder Full 1.0 lanes.** The model catalog registers `muse:muse-wonder-full-1.0` as an optional family with efforts `low` to `max` and a default of `max`, so `/setup-pstack` can place it in a role or panel. Muse lanes keep the external runner from every parent, and a Muse writer still needs `muse writer sandbox: full-access`. The Muse preflight also passes a signed-in `muse usage` that prints `No usage data (server_sent_no_usage)`, with the evidence `subscription-no-usage-data`; measured with Muse Code 1.4.14, that output proves the login, and the model call still checks the allowance. Default roles and panels are unchanged.
+**GPT-6.2 Sol and Astra (#301).** The `sol` family moves to `codex:gpt-6.2-sol` and `astra` to `codex:gpt-6.2-astra`, both with efforts `low` to `ultra` and a default of `xhigh`, measured with `codex debug models` on Codex CLI 0.172.0. `codex:gpt-6.1-sol` joins `codex:gpt-5.6-sol` as a kept predecessor of `sol`, and `codex:gpt-6-astra` becomes a kept predecessor of `astra`, so a sheet that names them still resolves and `/setup-pstack` proposes the current model at the same effort. The default roles that name Sol (bug-fix, perf-issue, hillclimb, and the Sol lane of the arena and architect panels and interrogate reviewers) move from `codex:gpt-6.1-sol@max` to `codex:gpt-6.2-sol@xhigh`.
+
+**GPT-6.1 Terra (#305).** The catalog registers `codex:gpt-6.1-terra` as the optional `terra` family, with efforts `low` to `ultra` and a default of `xhigh`.
+
+**Gemini 4 Neon on Antigravity.** The catalog registers `agy:gemini-4-neon` as the optional `gemini-4-neon` family. Antigravity CLI 1.5.21 lists no bare `gemini-4-neon` ID, so each effort, `low` to `xhigh`, selects `gemini-4-neon-<effort>`, and the default is `high`.
+
+**Muse Wonder Full 1.0 lanes (#291).** Started from LuneDevelops's PR #292. The catalog registers `muse:muse-wonder-full-1.0` as an optional family with efforts `low` to `max` and a default of `xhigh`, so `/setup-pstack` can place it in a role or panel. Muse lanes keep the external runner from every parent, and a Muse writer still needs `muse writer sandbox: full-access`. The Muse preflight also passes a signed-in `muse usage` that prints `No usage data (server_sent_no_usage)`, with the evidence `subscription-no-usage-data`; measured with Muse Code 1.4.14, that output proves the login, and the model call still checks the allowance. The Muse notes were rechecked with Muse Code 1.4.25, which also accepts `ultra` as an effort; the runner does not offer it.
 
 ## 1.21.0 adds Grok as a parent harness
 
