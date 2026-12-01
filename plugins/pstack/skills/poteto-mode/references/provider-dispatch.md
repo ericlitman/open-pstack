@@ -14,7 +14,7 @@ The allowed effort universe is exactly `low`, `medium`, `high`, `xhigh`, `max`, 
 
 A rolling alias, such as `opus`, names a family whose CLI resolves it to the latest available family revision. A runner receipt keeps the requested alias in `model` and the concrete provider-reported revision in `reportedModel`; verification accepts only a revision of the matching family, as the catalog's rolling-alias table gives it.
 
-A descriptor whose `(provider, model)` matches no matrix row, kept predecessor, or rolling-alias revision is an unregistered pair. It runs unchanged on an external route and on Codex's native route. A Claude-native route needs a generated agent, so an unregistered Claude model on a Claude Code parent is a dropout. An unregistered Grok model on a Grok parent uses the runner like every explicit Grok descriptor. Never guess a replacement.
+A descriptor whose `(provider, model)` matches no matrix row, kept predecessor, or rolling-alias revision is an unregistered pair. It runs unchanged on an external route, on Codex's native route, and on the [T3 route](#t3-host), where the model's T3 effort option must list the requested effort. A Claude-native route needs a generated agent, so an unregistered Claude model on a Claude Code parent is a dropout. An unregistered Grok model on a Grok parent uses the runner like every explicit Grok descriptor. Never guess a replacement.
 
 ## Read-time normalization
 
@@ -40,7 +40,7 @@ A T3 Code parent records two facts once, before fan-out: the orchestration harne
 
 Read `orchestrator_capabilities` once per parent run and keep the snapshot. Route each normalized descriptor in this order:
 
-1. T3 route: call `delegate_task` when T3 lists a provider for the descriptor's provider with `canRunChildTask`, no constraints, `canRunCrossProviderChildTask` when it is not the parent's provider, and the resolved model with the requested effort. Match the descriptor's provider to T3's `driverKind` with this table:
+1. T3 route: call `delegate_task` when the instance rule below picks a T3 provider instance for the lane. Match the descriptor's provider to T3's `driverKind` with this table:
 
    | Pstack provider | T3 `driverKind` |
    | --- | --- |
@@ -50,14 +50,24 @@ Read `orchestrator_capabilities` once per parent run and keep the snapshot. Rout
    | `grok` | `grok` |
    | `opencode` | `opencode` |
    | `agy` | `antigravity` |
+   | `muse` | `muse` |
 
    A provider missing from the table has no T3 driver and takes the standalone route.
 2. Standalone route: any other lane takes the route a standalone parent of the same runtime gives it in the [route table](model-catalog.md#routes): the runtime's native subagent for its own provider, and otherwise the external runner with `--parent` set to the runtime.
 3. A lane neither route can run is a named dropout. Never lower the effort or pick another model.
 
+Pick the instance and the effort option from the snapshot, never from a fixed list of instance names or option keys:
+
+- A candidate is a provider whose `driverKind` is the lane's row in the table, with `canRunChildTask: true` and empty `constraints`. When its `driverKind` differs from that of the `inheritedProviderInstanceId` instance, it also needs `canRunCrossProviderChildTask: true`.
+- Match only by `driverKind`. The `codex` instance also lists Claude, Gemini and Muse models, and Muse rejects every call made through the Codex driver.
+- A candidate must list the resolved model ID in its `models`. That ID is the normalized descriptor's model, or the revision a rolling alias resolves to. Never use the CLI model that the catalog's effort-in-the-model-ID table gives for an effort.
+- The model's effort option is the entry in its `options` whose `id` is `effort`, `reasoningEffort` or `thought_level`. A candidate qualifies only when that option's `values` list the requested effort exactly. A value of `ultrathink` does not list `ultra`. Effort `default` qualifies on any candidate that lists the model.
+- Use the `inheritedProviderInstanceId` instance when it qualifies. Otherwise use the first qualifying instance in snapshot order. Record every qualifying instance in the lane's T3 result record.
+- With no qualifying instance, the lane takes the standalone route.
+
 On the T3 route:
 
-- Set `target.providerInstanceId` to the provider's `providerInstanceId` and `target.model` to a concrete model ID. Put the effort in the model's effort option: `{"effort": "<effort>"}` on `claudeAgent`, `{"reasoningEffort": "<effort>"}` on `codex`. Effort `default` passes `options: {}`, which clears inherited settings. A family whose effort is in its CLI model passes that CLI model and no effort option. Use `mode: "wait"` when this turn needs the result, and `mode: "async"` otherwise.
+- Set `target.providerInstanceId` to the picked instance and `target.model` to the resolved model ID. Set `target.options` to the effort option alone, keyed by its `id`: `{"effort": "<effort>"}` on `claudeAgent`, `{"reasoningEffort": "<effort>"}` on `codex` or `muse`, and `{"thought_level": "<effort>"}` on `antigravity`. Pass no other option. Effort `default` passes `options: {}`, which clears inherited settings. Use `mode: "wait"` when this turn needs the result, and `mode: "async"` otherwise.
 - `inherit-parent` and `auto` call `delegate_task` with no `target`, so the child inherits the parent's provider, model, and options. Record the parent selection from the snapshot's `inheritedProviderInstanceId`, `inheritedModel`, and `inheritedOptions`.
 - A rolling alias such as `opus` resolves only among that provider's models, from the `orchestrator_capabilities` search `claude-<alias>`; the unfiltered list omits models, so search before treating a model as missing. Keep only IDs that match the alias's versioned-predecessor form in the catalog's [rolling-alias table](model-catalog.md#kept-predecessors-and-normalization), and take the highest revision, compared number by number. A suffix that is not digits and hyphens, such as `-high`, is not a revision. A registered exact pin stays exact.
 - A writer that needs its own checkout uses `isolation: "worktree"`. T3 creates it from the parent's commit and leaves uncommitted edits out, so give the child a committed base or explicit fixture inputs in its task. Never commit unrelated changes for it, and never create a child checkout in the shell.
@@ -68,11 +78,26 @@ Keep one T3 result record per lane: the capability snapshot, the normalized desc
 
 A T3 lane completes only when all of these hold:
 
-1. The response's task, provider, model, and effort match the request, compared on the normalized required settings only. `inherit-parent` matches the recorded parent selection, and `default` matches empty options.
+1. The response's task, provider, model, and effort match the request, compared on the normalized required settings only. The response's options hold the request's effort option as `{"id": "<effort option id>", "value": "<effort>"}`. `inherit-parent` matches the recorded parent selection, and `default` matches empty options.
 2. The response reports `status: "completed"`, `workState: "result_available"`, `hasPendingChildRuns: false`, `hasPendingQuestion: false`, and `pendingApproval: null`.
 3. The summary is nonempty, and every artifact the calling skill requires exists.
 
 A `wait` timeout means the child is still running: follow T3's `next`, and never poll or replace it. A failed, cancelled, interrupted, or mismatched task is a named dropout.
+
+### T3 tools
+
+A T3 session uses T3's own tools for these pstack actions:
+
+| pstack action | T3 tool |
+| --- | --- |
+| Open, list, read, update, review, reply on, or merge a pull request | `pull_request_create`, `pull_request_list`, `pull_request_read`, `pull_request_update`, `pull_request_review`, `pull_request_respond`, `pull_request_merge` |
+| Read or rerun a pull request's CI checks | `ci_logs`, `ci_rerun` |
+| Wake on a pull request's comments or checks | `watch_pull_request`, then `unwatch_pull_request` when the work ends |
+| Recurring wakeups that `/loop` gives on Claude Code | `schedule_task`, bound to the current thread, then `delete_scheduled_task` when the loop ends |
+| An inline visual in `/ketchup` or `/statechart` | `html_preview`, then `html_render` |
+| Browser verification, only when the user asks for it | `preview_*`. Close the tab before replying. |
+
+`watch_pull_request` only adds wakes. A merge loop, such as babysit's step 6 or shipping, still runs `watch-pr` and acts on its verdicts. `watch_pull_request` and `unwatch_pull_request` exist only on top-level T3 threads.
 
 ## Native lanes
 
