@@ -45,8 +45,8 @@ describe("checks fallback chain", () => {
     const reader = fakeReader({
       fastPath: { kind: "unusable", exitCode: 8, stderr: "" },
       rollupPages: [
-        { checks: [passingCheck("first")], endCursor: "next" },
-        { checks: [failedCheck("second")], endCursor: null },
+        { kind: "contexts", checks: [passingCheck("first")], endCursor: "next" },
+        { kind: "contexts", checks: [failedCheck("second")], endCursor: null },
       ],
     });
     const read = await resolveChecks(reader, context);
@@ -62,15 +62,17 @@ describe("checks fallback chain", () => {
   it("falls back when valid fast-path JSON represented an empty list", async () => {
     const reader = fakeReader({
       fastPath: { kind: "checks", checks: [] },
-      rollupPages: [{ checks: [pendingCheck("fallback")], endCursor: null }],
+      rollupPages: [
+        { kind: "contexts", checks: [pendingCheck("fallback")], endCursor: null },
+      ],
     });
-    expect((await resolveChecks(reader, context)).checks[0].name).toBe(
-      "fallback"
-    );
+    expect(
+      (await resolveChecks(reader, context)).checks.map((check) => check.name)
+    ).toEqual(["fallback"]);
     expect(reader.calls).toEqual(["checksFastPath", "checkRollupPage:null"]);
   });
 
-  it("fails closed when both paths are empty", async () => {
+  it("fails closed when the rollup exists with no readable contexts", async () => {
     const reader = fakeReader({
       fastPath: {
         kind: "unusable",
@@ -82,6 +84,31 @@ describe("checks fallback chain", () => {
       ChecksUnavailable
     );
     expect(reader.calls).toEqual(["checksFastPath", "checkRollupPage:null"]);
+  });
+
+  it("reports no checks when gh finds none and the head has no rollup", () => {
+    const directory = mkdtempSync(join(tmpdir(), "watch-pr-no-checks-"));
+    try {
+      writeFileSync(join(directory, "gh"), `#!/bin/sh
+case "$1 $2" in
+  "pr checks") echo "no checks reported on the 'feature' branch" >&2; exit 1 ;;
+  "api graphql") printf '%s\\n' '{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}}}}}' ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o755 });
+      const program = `import { GhGitHubReader, resolveChecks } from ${JSON.stringify(import.meta.dir + "/github.ts")};
+        console.log(JSON.stringify(await resolveChecks(new GhGitHubReader(), ${JSON.stringify(context)})));`;
+      const child = spawnSync(process.execPath, ["-e", program], {
+        encoding: "utf8", timeout: 2000,
+        env: { ...process.env, PATH: directory + ":" + process.env.PATH },
+      });
+      expect(child.error).toBeUndefined();
+      expect(child.stderr).toBe("");
+      expect(child.status).toBe(0);
+      expect(JSON.parse(child.stdout)).toEqual({ source: "no-checks", checks: [] });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

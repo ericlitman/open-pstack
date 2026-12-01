@@ -480,3 +480,44 @@ describe("polling deadline sleeps", () => {
   });
 
 });
+
+describe("heads without a check rollup", () => {
+  const run = async (statusOnly: boolean) => {
+    const sleeps: number[] = [];
+    const emitted: ProgressVerdict[] = [];
+    let now = 0;
+    const result = await runSimple({
+      dependencies: {
+        reader: fakeReader({
+          fastPath: { kind: "unusable", exitCode: 1, stderr: "no checks reported on the 'feature' branch" },
+          rollupPages: [{ kind: "no-rollup" }, { kind: "no-rollup" }],
+        }),
+        clock: {
+          now: () => now,
+          observedAt: () => "2026-07-26T00:00:00.000Z",
+          async sleep(seconds) { sleeps.push(seconds); now += seconds; },
+        },
+        emit(verdict) { emitted.push(verdict as ProgressVerdict); },
+      },
+      contexts: [context(1)], mode: "single", statusOnly,
+      options: { ...options, interval: 60 },
+    });
+    return { result, sleeps, emitted };
+  };
+
+  it("confirms no checks with one re-read before reporting ready", async () => {
+    const { result, sleeps, emitted } = await run(false);
+    expect(emitted.map((verdict) => verdict.kind)).toEqual(["RETRY"]);
+    expect(emitted[0]).toMatchObject({ failure: { kind: "checks-unavailable" } });
+    expect(sleeps).toEqual([60]);
+    expect(result.kind).toBe("READY");
+  });
+
+  it("settles status-only immediately with no checks", async () => {
+    const { result, sleeps, emitted } = await run(true);
+    expect(result).toMatchObject({ kind: "STATUS", exitCode: 0 });
+    expect(result.kind === "STATUS" && result.rows[0].kind === "open" && result.rows[0].ci.source).toBe("no-checks");
+    expect(sleeps).toEqual([]);
+    expect(emitted).toEqual([]);
+  });
+});

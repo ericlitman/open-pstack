@@ -1,4 +1,5 @@
 import {
+  ChecksUnavailable,
   WatcherQueryError,
   resolveChecks,
   resolveReviewThreads,
@@ -69,13 +70,14 @@ export async function readSnapshot(args: {
     return { kind: "closed", context: args.context, facts };
   const threads = await resolveReviewThreads(args.reader, args.context);
   const checks = await resolveChecks(args.reader, args.context);
+  const all: readonly T.Check[] = checks.checks;
   const failed = nonEmpty(
-    checks.checks.filter(
+    all.filter(
       (check): check is T.FailedCheck => check.kind === "failed"
     )
   );
   const pending = nonEmpty(
-    checks.checks.filter(
+    all.filter(
       (check): check is T.PendingCheck => check.kind === "pending"
     )
   );
@@ -84,7 +86,7 @@ export async function readSnapshot(args: {
     ci = {
       kind: "ci-pending",
       source: checks.source,
-      all: checks.checks,
+      all,
       failed: [],
       pending,
       hadPreviousPassingCi: false,
@@ -93,7 +95,7 @@ export async function readSnapshot(args: {
     const merge = await mergeAssessment(args.reader, facts);
     const base = {
       source: checks.source,
-      all: checks.checks,
+      all,
       hadPreviousPassingCi: merge.hadPreviousPassingCi,
     };
     if (failed !== null)
@@ -420,6 +422,21 @@ async function pollUntilTerminal<V>(args: {
     }
   }
 }
+function confirmNoChecks(
+  rows: readonly T.PrSnapshot[],
+  confirmed: Set<string>
+): void {
+  const fresh = rows.flatMap((row) =>
+    row.kind === "open" && row.ci.source === "no-checks"
+      ? [`${row.context.number}@${row.facts.headRefOid}`]
+      : []
+  ).filter((key) => !confirmed.has(key));
+  if (fresh.length === 0) return;
+  for (const key of fresh) confirmed.add(key);
+  throw new ChecksUnavailable(
+    `no checks reported for ${fresh.join(", ")}; reading again to confirm`
+  );
+}
 export async function runSimple(args: {
   readonly dependencies: RunDependencies;
   readonly contexts: T.NonEmpty<T.PrContext>;
@@ -428,6 +445,7 @@ export async function runSimple(args: {
   readonly options: T.PollingOptions;
 }): Promise<T.TerminalVerdict> {
   const stamp = verdictFactory(args.dependencies.clock, args.mode);
+  const confirmed = new Set<string>();
   const step = async (): Promise<StepResult<T.TerminalVerdict>> => {
     const rows: T.PrSnapshot[] = [];
     for (const context of args.contexts)
@@ -454,6 +472,7 @@ export async function runSimple(args: {
       };
     if (args.mode === "queued-stack")
       throw new Error("queued-stack requires status-only in the simple runner");
+    confirmNoChecks(complete, confirmed);
     if (args.mode === "stack")
       args.dependencies.emit(
         stamp(
@@ -717,6 +736,7 @@ export async function runQueued(args: {
 }): Promise<T.QueueTerminalVerdict> {
   let state = createQueueState(args.contexts, args.dependencies.clock.now());
   const stamp = verdictFactory(args.dependencies.clock, "queued-stack");
+  const confirmed = new Set<string>();
   args.dependencies.emit(
     stamp({ kind: "QUEUE", terminal: false, queue: args.contexts })
   );
@@ -751,6 +771,7 @@ export async function runQueued(args: {
       pendingHistory: "omit",
       allowDraft: args.options.allowDraft,
     });
+    confirmNoChecks([snapshot], confirmed);
     const applied = applyQueueSnapshot(
       state,
       snapshot,

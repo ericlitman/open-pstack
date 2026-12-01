@@ -23,6 +23,7 @@ const T3_DISPATCH_PATHS = [
   '.claude/skills/verify-open-pstack/scripts/harness.ts', '.claude/skills/verify-open-pstack/scripts/doctor.ts',
 ];
 const GROK_FEATURES = ['grok:dispatch', 'grok:setup'] as const;
+const WATCH_PR_PATHS = /^plugins\/pstack\/skills\/poteto-mode\/scripts\/(?:bootstrap\.ts|watch-pr\/.+|package\.json|bun\.lock)$/;
 
 export const VERSION_MANIFESTS: Readonly<Record<string, Harness>> = {
   'plugins/pstack/.claude-plugin/plugin.json': 'claude', '.claude-plugin/marketplace.json': 'claude', 'plugins/pstack/.codex-plugin/plugin.json': 'codex',
@@ -44,7 +45,7 @@ export function classify(files: ChangedFile[], registry: Registry): Selection {
     }
     if (T3_DISPATCH_PATHS.includes(path)) features.add('t3:dispatch');
     const sharedRecipe = path === '.claude/skills/verify-open-pstack/features/recipes.ts';
-    if (sharedRecipe) both('catalog', 'writers', ...WRITER_PROVIDERS.map(provider => `writers:${provider}`));
+    if (sharedRecipe) both('catalog', 'writers', ...WRITER_PROVIDERS.map(provider => `writers:${provider}`), 'shipped-tools:watch-pr');
     const catalog = registry.catalog.some(p => matches(path, p));
     if (catalog) { both('catalog', 'setup', 'runner'); grok(); covered = true; }
     if (sharedRecipe || (!catalog && registry.shared.some(p => matches(path, p)))) {
@@ -54,7 +55,7 @@ export function classify(files: ChangedFile[], registry: Registry): Selection {
       grok(); covered = true;
     }
     for (const [key, feature] of [['setup', 'setup'], ['runner', 'runner'], ['tools', 'shipped-tools'], ['project', 'project-skill']] as const) {
-      if (registry[key].some(p => matches(path, p))) { both(feature); grok(); covered = true; }
+      if (registry[key].some(p => matches(path, p))) { both(feature === 'shipped-tools' && WATCH_PR_PATHS.test(path) ? 'shipped-tools:watch-pr' : feature); grok(); covered = true; }
     }
     if (/^plugins\/pstack\/skills\/poteto-mode\/scripts\/resolve-codex-transcript(?:\.ts)?$/.test(path)) { skills.add('reflect'); grok(); covered = true; }
     const provider = /^plugins\/pstack\/skills\/poteto-mode\/scripts\/runner\/providers\/(?:fixtures\/)?([a-z]+)?/.exec(path);

@@ -87,10 +87,12 @@ export type Check =
     });
 export type FailedCheck = Extract<Check, { readonly kind: "failed" }>;
 export type PendingCheck = Extract<Check, { readonly kind: "pending" }>;
-export interface CheckRead {
-  readonly source: "gh-pr-checks" | "graphql-rollup";
-  readonly checks: NonEmpty<Check>;
-}
+export type CheckRead =
+  | {
+      readonly source: "gh-pr-checks" | "graphql-rollup";
+      readonly checks: NonEmpty<Check>;
+    }
+  | { readonly source: "no-checks"; readonly checks: readonly [] };
 export interface CommitRollup {
   readonly oid: string;
   readonly state: RollupState;
@@ -116,7 +118,7 @@ export type GitHubMergeAllowed =
 export type GitHubMergeAssessment = GitHubMergeAllowed | GitHubMergeRefusal;
 interface CiBase {
   readonly source: CheckRead["source"];
-  readonly all: NonEmpty<Check>;
+  readonly all: readonly Check[];
   readonly hadPreviousPassingCi: boolean;
 }
 export type CiFailing = CiBase & {
@@ -376,10 +378,13 @@ export type ChecksFastPath =
       readonly exitCode: number;
       readonly stderr: string;
     };
-export interface RollupPage {
-  readonly checks: readonly Check[];
-  readonly endCursor: string | null;
-}
+export type RollupPage =
+  | {
+      readonly kind: "contexts";
+      readonly checks: readonly Check[];
+      readonly endCursor: string | null;
+    }
+  | { readonly kind: "no-rollup" };
 export interface RawReviewThread {
   readonly id: string;
   readonly firstComment: ReviewComment | null;

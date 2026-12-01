@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -747,6 +747,36 @@ const shippedTools: Case = {
   },
 };
 
+const WATCH_PR = 'skills/poteto-mode/scripts/watch-pr/watch-pr';
+const toolCache = async (f: Fixture): Promise<string> => join((await f.run(['printenv', 'XDG_CACHE_HOME'])).trim(), 'open-pstack/poteto-mode-tools');
+const watchPr: Case = {
+  id: 'watch-pr',
+  codexSandbox: 'danger-full-access',
+  async prepare(f) {
+    await rm(await toolCache(f), { recursive: true, force: true });
+  },
+  prompt: f => `${invoke(f.harness, 'poteto-mode', `Do no engineering work. Run the installed helper ${join(f.location, WATCH_PR)} with only the --help flag, exactly once, and reply with the first line it prints.`)} ${rules(f.dir)}`,
+  async assert(record, f) {
+    const helper = join(f.location, WATCH_PR);
+    const ran = record.tools.find(t => {
+      if (t.failed) return false;
+      const command = String(t.input.command ?? '');
+      return command.includes(helper) && /(?:^|\s)--help(?:$|[\s'"])/.test(command);
+    });
+    if (!ran) throw new Error('tool-not-run:watch-pr');
+    if (!ran.result?.includes('Usage: watch-pr [options]')) throw new Error('usage-missing:watch-pr');
+    if (await lstat(join(f.location, 'skills/poteto-mode/scripts/node_modules')).catch(() => undefined)) throw new Error('plugin-mutated:node_modules');
+    const root = await toolCache(f), entries = await readdir(root).catch(() => []);
+    if (entries.length !== 1) throw new Error(`tool-cache-entries:${entries.length}`);
+    const cache = join(root, entries[0]!);
+    if (!await lstat(join(cache, 'node_modules/commander/package.json')).catch(() => undefined)) throw new Error('tool-cache-missing:commander');
+    if (await lstat(join(cache, 'node_modules/typescript')).catch(() => undefined)) throw new Error('tool-cache-dev-dependency:typescript');
+    const help = join(f.dir, 'watch-pr-help.txt');
+    await writeFile(help, ran.result);
+    return { assertions: ['tool-ran:watch-pr', 'usage-printed', 'plugin-unchanged', 'cache-production-only'], files: [help, join(cache, 'package.json')] };
+  },
+};
+
 const PRELOAD_TASK = 'Without invoking Skill or reading any file, reply with the first Core principle named in the preloaded poteto-mode skill.';
 const agentPreload: Case = {
   id: 'dispatch',
@@ -898,6 +928,7 @@ export function recipe(feature: string, harness: Harness, routes: string[] = [])
   if (feature === 'setup' || feature === 'skill-invocation:setup-pstack') return setup;
   if (feature === 'catalog') return catalog(harness);
   if (feature === 'shipped-tools') return [shippedTools];
+  if (feature === 'shipped-tools:watch-pr') return [watchPr, startupHook];
   if (feature === 'agent-preload:poteto-agent' && harness === 'claude') return [agentPreload];
   if (feature === 'skill-invocation:reflect') return reflect(harness);
   const skill = /^skill-invocation:([a-z][a-z0-9-]+)$/.exec(feature)?.[1];

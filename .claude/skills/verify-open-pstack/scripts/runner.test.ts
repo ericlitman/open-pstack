@@ -52,3 +52,22 @@ test('the runner recipe adds one linked-worktree writer case for a Codex parent 
   await writeFile(path, JSON.stringify({ ...receipt, argv: [...receipt.argv.slice(0, settings), ...receipt.argv.slice(settings + 2)] }));
   await expect(writer.assert(record, f)).rejects.toThrow('shared-git-not-denied');
 });
+
+test('shipped-tools:watch-pr matches shell-wrapped Codex commands and rejects non-help flags', async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'pstack-watch-pr-recipe-'))); roots.push(dir);
+  const location = join(dir, 'plugin'), cache = join(dir, 'cache'), entry = join(cache, 'open-pstack/poteto-mode-tools/abc123');
+  await mkdir(join(entry, 'node_modules/commander'), { recursive: true });
+  await writeFile(join(entry, 'node_modules/commander/package.json'), '{}');
+  await writeFile(join(entry, 'package.json'), '{}');
+  const helper = join(location, 'skills/poteto-mode/scripts/watch-pr/watch-pr');
+  const f: Fixture = { harness: 'codex', dir, workspace: dir, location, configHome: dir, run: async () => `${cache}\n` };
+  const watch = recipe('shipped-tools:watch-pr', 'codex')[0]!;
+  const record = (cmd: string): SessionRecord => ({
+    harness: 'codex', exitCode: 0, started: Date.now() - 1000, skills: ['pstack:poteto-mode'], commands: [cmd], context: [],
+    tools: [{ name: 'command', id: 'cmd-1', input: { command: cmd }, result: 'Usage: watch-pr [options]\n', parent: null, failed: false }],
+  });
+
+  expect((await watch.assert(record(`/bin/zsh -c '${helper} --help'`), f)).assertions)
+    .toEqual(['tool-ran:watch-pr', 'usage-printed', 'plugin-unchanged', 'cache-production-only']);
+  await expect(watch.assert(record(`/bin/zsh -c '${helper} --help-extra'`), f)).rejects.toThrow('tool-not-run:watch-pr');
+});
