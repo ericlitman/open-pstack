@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { adapter, isRevision, type Lane, type ParseResult } from "../registry/contract.ts";
 import { type AccessMode, evidence } from "../types.ts";
 import {
@@ -136,6 +138,43 @@ function parse(stdout: string, lane: Lane): ParseResult {
   return { kind: "complete", text, metadata };
 }
 
+const CONNECTION_KEYS = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"] as const;
+
+function configHome(source: NodeJS.ProcessEnv): string | null {
+  if (source.CLAUDE_CONFIG_DIR) return source.CLAUDE_CONFIG_DIR;
+  return source.HOME ? join(source.HOME, ".claude") : null;
+}
+
+// `--setting-sources project` keeps Claude from applying the user settings' `env`, so a gateway
+// configured only there would not reach the child.
+function connectionDefaults(source: NodeJS.ProcessEnv): Record<string, string> {
+  if (CONNECTION_KEYS.some((key) => source[key] !== undefined)) return {};
+  const home = configHome(source);
+  if (home === null) return {};
+  const path = join(home, "settings.json");
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return {};
+    throw new Error(`could not read Claude settings ${path}: ${code}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(`Claude settings ${path} are not valid JSON`);
+  }
+  const env = object(object(parsed)?.env);
+  return Object.fromEntries(
+    CONNECTION_KEYS.flatMap((key) => {
+      const value = env?.[key];
+      return typeof value === "string" && value.length > 0 ? [[key, value]] : [];
+    })
+  );
+}
+
 export const claude = adapter({
   id: "claude",
   executable: "claude",
@@ -178,12 +217,14 @@ export const claude = adapter({
     kind: "inherit",
     dropPrefixes: access.mode === "isolated-write" ? ["GIT_"] : [],
   }),
+  environmentDefaults: connectionDefaults,
   docs: {
     name: "Claude Code CLI",
     hostPrerequisites: [],
     statePaths: ["the Claude config home (`CLAUDE_CONFIG_DIR`, else `~/.claude`)"],
     notes: [
       "`--verbose` makes Claude emit its event array, so the runner reports `child-failed` when every Bash call fails to start its sandbox (`apply-seccomp:` or `bwrap:`).",
+      "When neither `ANTHROPIC_BASE_URL` nor `ANTHROPIC_AUTH_TOKEN` is set, the runner passes the child those two keys from the `env` of `settings.json` in the Claude config home.",
     ],
   },
 });

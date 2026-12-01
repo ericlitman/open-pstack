@@ -178,6 +178,7 @@ export function childEnvironment(
     ? (key: string) => policy.names.includes(key) || policy.prefixes.some((prefix) => key.startsWith(prefix))
     : (key: string) => !policy.dropPrefixes.some((prefix) => key.startsWith(prefix));
   const result = {
+    ...lane.adapter.environmentDefaults?.(source),
     ...Object.fromEntries(Object.entries(source).filter(([key]) => keep(key))),
     ...(policy.kind === "allowlist" ? policy.set : undefined),
   };

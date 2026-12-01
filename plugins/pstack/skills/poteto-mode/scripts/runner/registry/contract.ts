@@ -141,6 +141,8 @@ export interface ProviderAdapter {
     matches(lane: Lane, reported: string): boolean;
   };
   environment(access: Access, sidecarDir: string | null): EnvPolicy;
+  /** Host-derived child variables. Inherited and policy-set values override them. May throw. */
+  environmentDefaults?(source: NodeJS.ProcessEnv): Readonly<Record<string, string>>;
   readonly docs: {
     readonly name: string;
     readonly hostPrerequisites: readonly string[];
