@@ -12,7 +12,7 @@ afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { rec
 const FAKE_CLAUDE = `#!/usr/bin/env bun
 if (process.argv[2] === 'auth') { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }
 await Bun.write('WRITTEN.md', 'PONG\\n');
-console.log(JSON.stringify({ result: 'DONE', modelUsage: { 'claude-opus-9': {} } }));
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'DONE', modelUsage: { 'claude-opus-9': {} } }));
 `;
 
 async function launch(f: Fixture, prompt: string): Promise<string> {

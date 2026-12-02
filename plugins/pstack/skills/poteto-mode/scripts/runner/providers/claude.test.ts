@@ -25,6 +25,7 @@ const launchSettings = (args: readonly string[]): unknown =>
   JSON.parse(args[args.indexOf("--settings") + 1] ?? "");
 const parse = (stdout: string, request: Partial<LaneRequest> = {}) =>
   claude.parse({ exitCode: 0, stdout, stderr: "", sidecar: null }, lane(request));
+const stream = (...events: unknown[]) => events.map((event) => JSON.stringify(event) + "\n").join("");
 
 const seccomp = "apply-seccomp: failed to apply seccomp filter: Operation not permitted";
 const toolUse = (id: string, name = "Bash") =>
@@ -59,7 +60,7 @@ describe("claude launch", () => {
       "--disallowed-tools",
       "Agent,Task,WebSearch,WebFetch,Edit,Write,NotebookEdit",
       "--output-format",
-      "json",
+      "stream-json",
       "--verbose",
     ]);
     expect(args).not.toContain("bypassPermissions");
@@ -180,7 +181,8 @@ describe("claude launch authentication", () => {
 
 describe("claude parse", () => {
   it("extracts Claude text, model, usage, cost, and session", () => {
-    expect(parse(JSON.stringify({
+    expect(parse(stream({
+      type: "result",
       result: "CLAUDE_OK",
       session_id: "claude-session",
       usage: { input_tokens: 10, output_tokens: 3 },
@@ -199,25 +201,25 @@ describe("claude parse", () => {
   });
 
   it("extracts the last Claude result event and its terminal metadata", () => {
-    expect(parse(JSON.stringify([
-      { type: "system", model: "claude-opus-9" },
+    expect(parse(stream(
+      { type: "system", subtype: "init", model: "claude-opus-9" },
       { type: "result", result: "EARLIER_RESULT" },
       null,
       { type: "assistant", message: { content: [{ type: "text", text: "progress" }] } },
       {
-        type: "result", is_error: false, result: "CLAUDE_ARRAY_OK",
-        session_id: "claude-array-session",
+        type: "result", is_error: false, result: "CLAUDE_STREAM_OK",
+        session_id: "claude-stream-session",
         usage: { input_tokens: 14, output_tokens: 4, cache_read_input_tokens: 2 },
         total_cost_usd: 0.03,
         modelUsage: { "claude-haiku-4-5-20251001": {}, "claude-fable-9-9": {} },
       },
       { type: "system", result: "NOT_A_TERMINAL_RESULT" },
-    ]))).toMatchObject({
+    ))).toMatchObject({
       kind: "complete",
-      text: "CLAUDE_ARRAY_OK",
+      text: "CLAUDE_STREAM_OK",
       metadata: {
         reportedModel: "claude-fable-9-9",
-        sessionId: "claude-array-session",
+        sessionId: "claude-stream-session",
         usage: { inputTokens: 14, outputTokens: 4, cachedInputTokens: 2 },
         costUsd: 0.03,
       },
@@ -227,16 +229,17 @@ describe("claude parse", () => {
   it("rejects Claude terminal errors before accepting partial or missing text", () => {
     for (const result of ["partial text", undefined]) {
       const terminal = { type: "result", is_error: true, result };
-      for (const raw of [terminal, [{ type: "result", result: "earlier success" }, terminal]]) {
-        expect(parse(JSON.stringify(raw)))
+      for (const events of [[terminal], [{ type: "result", result: "earlier success" }, terminal]]) {
+        expect(parse(stream(...events)))
           .toEqual({ kind: "malformed", message: "claude reported an error result" });
       }
     }
   });
 
-  it("rejects Claude arrays without a terminal result event", () => {
-    for (const raw of [[], [null, "text"], [{ type: "assistant", result: "progress" }]]) {
-      expect(parse(JSON.stringify(raw)))
+  it("requires a terminal result even when init or progress reports a model", () => {
+    const init = { type: "system", subtype: "init", model: "claude-fable-9-9" };
+    for (const events of [[], [null, "text"], [init], [init, { type: "assistant", result: "progress" }]]) {
+      expect(parse(stream(...events)))
         .toEqual({ kind: "malformed", message: "claude result did not contain a terminal event" });
     }
   });
@@ -244,19 +247,19 @@ describe("claude parse", () => {
   it("rejects Claude terminal results without final text", () => {
     for (const result of [undefined, "", 42]) {
       const terminal = { type: "result", is_error: false, result };
-      for (const raw of [terminal, [terminal]]) {
-        expect(parse(JSON.stringify(raw)))
-          .toEqual({ kind: "malformed", message: "claude result did not contain final text" });
-      }
+      expect(parse(stream(terminal)))
+        .toEqual({ kind: "malformed", message: "claude result did not contain final text" });
     }
   });
 
   it("rejects malformed responses", () => {
-    expect(parse("not-json")).toEqual({ kind: "malformed", message: "claude did not emit valid JSON" });
+    expect(parse('{"type":"system","subtype":"init"}\nnot-json'))
+      .toEqual({ kind: "malformed", message: "claude emitted a non-JSON event" });
   });
 
   it("selects the requested Claude model when usage includes a side model", () => {
-    expect(parse(JSON.stringify({
+    expect(parse(stream({
+      type: "result",
       result: "CLAUDE_OK",
       modelUsage: {
         "claude-haiku-4-5-20251001": {},
@@ -323,7 +326,7 @@ describe("claude Bash sandbox startup failure", () => {
     },
   ]) {
     it(`classifies ${name}`, () => {
-      expect(parse(JSON.stringify([...events, terminal]), { mode: mode ?? "isolated-write" }))
+      expect(parse(stream(...events, terminal), { mode: mode ?? "isolated-write" }))
         .toMatchObject(expected);
     });
   }
