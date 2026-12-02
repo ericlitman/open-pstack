@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adapter, isRevision, type Lane, type LaunchHostConfig, type ParseResult } from "../registry/contract.ts";
-import { type AccessMode, evidence } from "../types.ts";
+import { type AccessMode, evidence, modelFailureStatus } from "../types.ts";
 import {
   effortArgs,
   exactOrSuffixed,
@@ -29,7 +29,7 @@ function tools(mode: AccessMode): string {
 // Writers run Bash without prompts inside the OS sandbox, which confines writes to the cwd and a
 // per-user temp directory. The model cannot opt a command out. When the sandbox is unavailable,
 // Claude still exits 0 but every Bash call fails with an `apply-seccomp:` or `bwrap:` line, which
-// only the verbose event array exposes; parse reports that as child-failed. A linked worktree's
+// only the verbose stream exposes. A linked worktree's
 // shared git directory is otherwise writable, so run.ts passes its literal path, which
 // discoverSharedGitDir checked for glob characters.
 function permissions(
@@ -75,8 +75,8 @@ function matches(lane: Lane, reported: string): boolean {
   return rolling === null ? exactOrSuffixed(lane, reported) : isRevision(rolling, reported);
 }
 
-function blocks(event: JsonObject | null, type: string): JsonObject[] {
-  const content = object(event?.message)?.content;
+function blocks(event: JsonObject, type: string): JsonObject[] {
+  const content = object(event.message)?.content;
   if (!Array.isArray(content)) return [];
   return content.map(object).filter((block): block is JsonObject => block?.type === type);
 }
@@ -92,18 +92,16 @@ function resultText(content: unknown): string {
 
 const SANDBOX_START_FAILURE = /(?:^|\n)\s*((?:apply-seccomp|bwrap): [^\n]*)/;
 
-function sandboxStartFailure(events: readonly unknown[]): string | null {
+function sandboxStartFailure(events: readonly JsonObject[]): string | null {
   const bashIds = new Set(
     events
-      .map(object)
-      .filter((event) => event?.type === "assistant")
+      .filter((event) => event.type === "assistant")
       .flatMap((event) => blocks(event, "tool_use"))
       .filter((block) => block.name === "Bash")
       .map((block) => block.id)
   );
   const bashResults = events
-    .map(object)
-    .filter((event) => event?.type === "user")
+    .filter((event) => event.type === "user")
     .flatMap((event) => blocks(event, "tool_result"))
     .filter((block) => bashIds.has(block.tool_use_id));
   const [firstLine, ...remainingLines] = bashResults.map((block) =>
@@ -115,35 +113,38 @@ function sandboxStartFailure(events: readonly unknown[]): string | null {
 
 function parse(stdout: string, lane: Lane): ParseResult {
   const malformed = (message: string): ParseResult => ({ kind: "malformed", message });
-  let raw: unknown;
-  try {
-    raw = JSON.parse(stdout);
-  } catch {
-    return malformed("claude did not emit valid JSON");
-  }
-  let value: JsonObject | null = null;
-  if (Array.isArray(raw)) {
-    for (const entry of raw) {
-      const event = object(entry);
-      if (event?.type === "result") value = event;
+  const events: JsonObject[] = [];
+  let result: JsonObject | null = null;
+  for (const line of stdout.split("\n")) {
+    if (line.trim().length === 0) continue;
+    try {
+      const event = object(JSON.parse(line));
+      if (event === null) continue;
+      events.push(event);
+      if (event.type === "result") result = event;
+    } catch {
+      return malformed("claude emitted a non-JSON event");
     }
-    if (value === null) return malformed("claude result did not contain a terminal event");
-  } else {
-    value = object(raw);
-    if (value === null) return malformed("claude emitted a non-object result");
   }
 
-  if (value.is_error === true) return malformed("claude reported an error result");
-  const text = nullableString(value.result);
+  if (result === null) return malformed("claude result did not contain a terminal event");
+  const metadata = {
+    reportedModel: modelFromUsage(result.modelUsage, lane, matches),
+    sessionId: nullableString(result.session_id ?? result.sessionId),
+    usage: normalizedUsage(result.usage),
+    costUsd: finiteNumber(result.total_cost_usd) ?? null,
+  };
+  if (result.is_error === true) {
+    const reason = Array.isArray(result.errors)
+      ? result.errors.find((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+      : undefined;
+    if (reason === undefined) return malformed("claude reported an error result");
+    return { kind: "provider-failure", status: modelFailureStatus(reason), message: reason, metadata };
+  }
+  const text = nullableString(result.result);
   if (text === null) return malformed("claude result did not contain final text");
 
-  const metadata = {
-    reportedModel: modelFromUsage(value.modelUsage, lane, matches),
-    sessionId: nullableString(value.session_id ?? value.sessionId),
-    usage: normalizedUsage(value.usage),
-    costUsd: finiteNumber(value.total_cost_usd) ?? null,
-  };
-  const sandboxFailure = Array.isArray(raw) ? sandboxStartFailure(raw) : null;
+  const sandboxFailure = sandboxStartFailure(events);
   if (sandboxFailure !== null) {
     return {
       kind: "provider-failure",
@@ -237,7 +238,7 @@ export const claude = adapter({
       "--disallowed-tools",
       deniedTools(lane.access.mode),
       "--output-format",
-      "json",
+      "stream-json",
       "--verbose",
     ],
     receiptArgv,
@@ -254,7 +255,7 @@ export const claude = adapter({
     hostPrerequisites: [],
     statePaths: ["the Claude config home (`CLAUDE_CONFIG_DIR`, else `~/.claude`)"],
     notes: [
-      "`--verbose` makes Claude emit its event array, so the runner reports `child-failed` when every Bash call fails to start its sandbox (`apply-seccomp:` or `bwrap:`).",
+      "The runner captures Claude's `--output-format stream-json --verbose` events in the private stdout sidecar as they arrive. It reports `child-failed` when every Bash call fails to start its sandbox (`apply-seccomp:` or `bwrap:`).",
       "The runner passes `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` from the `env` of `settings.json` in the Claude config home only when the shell sets none of `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, or `ANTHROPIC_API_KEY`.",
       "When the runner uses those settings, it also forwards `apiKeyHelper` if the settings `env` supplies neither `ANTHROPIC_API_KEY` nor `ANTHROPIC_AUTH_TOKEN`.",
     ],

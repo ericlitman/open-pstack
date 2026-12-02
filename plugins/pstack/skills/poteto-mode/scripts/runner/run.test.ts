@@ -136,7 +136,7 @@ if (stage === "model" && process.env.GROK_FAKE_SELF_SIGNAL) {
   await Bun.sleep(5_000);
 }
 if (name === "claude") {
-  console.log(JSON.stringify({result:"CLAUDE_OK",session_id:"c1",usage:{input_tokens:10,output_tokens:2},total_cost_usd:0.01,modelUsage:{[reportedModel]:{}}}));
+  console.log(JSON.stringify({type:"result",result:"CLAUDE_OK",session_id:"c1",usage:{input_tokens:10,output_tokens:2},total_cost_usd:0.01,modelUsage:{[reportedModel]:{}}}));
 } else if (name === "codex") {
   console.log(JSON.stringify({type:"thread.started",thread_id:"o1"}));
   console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"CODEX_OK"}}));
@@ -228,9 +228,9 @@ function runnerArgs(input: LaneRequest): string[] {
   return args;
 }
 
-async function waitFor(path: string): Promise<void> {
+async function waitFor(path: string, ready = existsSync): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (existsSync(path)) return;
+    if (ready(path)) return;
     await Bun.sleep(10);
   }
   throw new Error(`timed out waiting for ${path}`);
@@ -505,6 +505,86 @@ process.exit(1);
       expect(result.receipt.error?.message).not.toContain("Codex parent sandbox");
       expect(result.receipt.error?.evidence).not.toContain("Codex parent sandbox");
     }, 10_000);
+  }
+});
+
+describe("Claude stream output", () => {
+  it("writes Claude startup progress to the private sidecar before receiving the result", async () => {
+    const input = { ...options("claude"), timeoutMs: 6_000 };
+    const release = join(scratch, "release-result");
+    const init = { type: "system", subtype: "init", model: "claude-fable-9-9" };
+    const assistant = { type: "assistant", message: { content: [{ type: "text", text: "CLAUDE_PROGRESS" }] } };
+    const result = {
+      type: "result", subtype: "success", is_error: false, result: "CLAUDE_OK", session_id: "c1",
+      modelUsage: { "claude-fable-9-9": {} },
+    };
+    const events = [init, assistant, result];
+    const stdoutPath = `${input.receiptPath}.stdout`;
+    const initLine = JSON.stringify(init) + "\n";
+    writeFileSync(join(bin, "claude"), `#!/usr/bin/env bun
+import { existsSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true }));
+  process.exit(0);
+}
+const [init, ...remaining] = ${JSON.stringify(events)};
+const streaming = args[args.indexOf("--output-format") + 1] === "stream-json";
+if (streaming) console.log(JSON.stringify(init));
+while (!existsSync(${JSON.stringify(release)})) await Bun.sleep(10);
+if (streaming) {
+  for (const event of remaining) console.log(JSON.stringify(event));
+} else {
+  console.log(JSON.stringify([init, ...remaining]));
+}
+`);
+    const runner = Bun.spawn(runnerArgs(input), {
+      cwd: scratch,
+      env: { ...process.env },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    try {
+      await waitFor(stdoutPath, (path) => existsSync(path) && readFileSync(path, "utf8") === initLine);
+      expect(statSync(stdoutPath).mode & 0o777).toBe(0o600);
+      expect(readFileSync(input.receiptPath, "utf8")).toBe("");
+      expect(readFileSync(input.outputPath, "utf8")).toBe("");
+    } finally {
+      writeFileSync(release, "");
+      await runner.exited;
+    }
+    expect(runner.exitCode).toBe(0);
+    expect(receipt(input.receiptPath)).toMatchObject({
+      status: "complete", modelVerified: true, reportedModel: "claude-fable-9-9", sessionId: "c1",
+    });
+    expect(readFileSync(input.outputPath, "utf8")).toBe("CLAUDE_OK");
+    expect(readFileSync(stdoutPath, "utf8")).toBe(events.map((event) => JSON.stringify(event) + "\n").join(""));
+    expect(JSON.parse(await new Response(runner.stdout).text())).toEqual(receipt(input.receiptPath));
+    expect(await new Response(runner.stderr).text()).toBe("");
+  }, 10_000);
+
+  for (const { subtype, reason, status, exitCode } of [
+    { subtype: "error_max_budget_usd", reason: "Reached maximum budget ($0.00001)", status: "child-failed", exitCode: 70 },
+    { subtype: "error_during_execution", reason: "Model claude-x is not supported", status: "unavailable-model", exitCode: 69 },
+  ]) {
+    it(`keeps the Claude ${status} reason when startup events exceed the evidence limit`, async () => {
+      const input = options("claude");
+      const stdout = [
+        { type: "system", subtype: "init", model: "claude-fable-9-9", skills: ["x".repeat(5_000)] },
+        { type: "result", subtype, is_error: true, errors: [reason] },
+      ].map((event) => JSON.stringify(event) + "\n").join("");
+      writeFileSync(join(bin, "claude"), fake.replace("const modelIndex =",
+        `await new Promise((done) => process.stdout.write(${JSON.stringify(stdout)}, done));\nprocess.exit(1);\nconst modelIndex =`));
+
+      const result = await runLane(laneOf(input));
+      expect(result.exitCode).toBe(exitCode);
+      expect(result.receipt).toMatchObject({
+        status, exitCode: 1, modelVerified: false, error: { message: reason },
+      });
+      expect(result.receipt.error?.evidence).toStartWith(reason);
+      expect(existsSync(input.outputPath)).toBe(false);
+      expect(readFileSync(streamPath(result.receipt.stdoutPath), "utf8")).toBe(stdout);
+    });
   }
 });
 
@@ -1702,7 +1782,7 @@ if (process.argv[2] === "auth") {
   console.log(JSON.stringify({ loggedIn: true }));
   process.exit(0);
 }
-process.stdout.write(${JSON.stringify(JSON.stringify(events))});
+for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event));
 process.exit(0);
 `);
     const input = { ...options("claude"), mode: "isolated-write" as const, cwd: lane };
@@ -2270,7 +2350,7 @@ if (process.argv[2] === "auth") {
   console.log(JSON.stringify({ loggedIn: true }));
   process.exit(0);
 }
-console.log(JSON.stringify({ result: "CLAUDE_OK", modelUsage: { "claude-fable-9-9": {} } }));
+console.log(JSON.stringify({ type: "result", result: "CLAUDE_OK", modelUsage: { "claude-fable-9-9": {} } }));
 `);
     const input = options("claude");
     const result = await runLane(laneOf(input));
@@ -2316,7 +2396,7 @@ if (args[0] === "auth") {
 const settings = JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}");
 if (settings.apiKeyHelper !== ${JSON.stringify(apiKeyHelper)} ||
     process.env.ANTHROPIC_BASE_URL !== ${JSON.stringify(BASE_URL)}) process.exit(1);
-console.log(JSON.stringify([{ type: "result", result: "CLAUDE_OK", modelUsage: { "claude-fable-9-9": {} } }]));
+console.log(JSON.stringify({ type: "result", result: "CLAUDE_OK", modelUsage: { "claude-fable-9-9": {} } }));
 `);
     const input = options("claude");
     const result = await runLane(laneOf(input));

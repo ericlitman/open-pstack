@@ -160,6 +160,8 @@ Read-only mode maps to Claude plan mode with project-only settings and an explic
 
 Every concurrent external lane needs distinct prompt, output, and receipt paths. The launcher exclusively reserves the output, receipt, and `<receipt>.stdout` / `<receipt>.stderr` sidecars with private (`0600`) permissions and refuses to overwrite existing files. For a provider whose notes name one, it also creates the private `<receipt>.provider/` directory (`0700`) that holds the provider's run-owned config and the file the CLI exports. All these paths must be distinct from each other and the prompt; a failed reservation rolls back only files created by that attempt. Schema-version-1 receipts add nullable `stdoutPath` and `stderrPath` fields identifying reserved artifacts. Sidecars retain the model process's raw stdout/stderr bytes, including on dropouts; they do not include authentication-preflight output. Cancellation and timeout retain every byte captured before the drain stops. Keep these private local files with the receipt; quote only operator-selected excerpts in public evidence.
 
+For Claude, inspect `<receipt>.stdout` for complete JSON lines while the runner is active. A `system` event with subtype `init` shows Claude Code started. Use later event types to observe model activity. Confirm the served model and completion from the final receipt.
+
 ## Completion and dropouts
 
 Success requires all of these:
