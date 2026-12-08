@@ -8,11 +8,11 @@ open-pstack tracks [Cursor's pstack](https://github.com/cursor/plugins/tree/main
 | --- | --- |
 | Repository | `https://github.com/cursor/plugins.git` |
 | Path | `pstack/` |
-| Commit | `43fc4fd50d73f4f32cca95cf8563a4c7b24b80c9` |
-| Upstream version | `0.15.50` |
+| Commit | `aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb` |
+| Upstream version | `0.15.51` |
 | open-pstack version | `1.22.0` |
 
-The table above is the current Cursor sync point. Open Pstack 1.22.0 tracks Cursor pstack 0.15.50 at `43fc4fd50d73f4f32cca95cf8563a4c7b24b80c9`. Open Pstack 1.17.0 to 1.21.0 tracked 0.15.36 at `2776ddd2355d6d6c8747d3964600f28daf62f049`. `README-UPSTREAM.md` preserves the upstream pstack README verbatim. `CHANGES.md` and `NOTICE.md` describe the adaptations and provenance.
+The table above is the current Cursor sync point. The release after 1.22.0 imports this 0.15.51 sync. Open Pstack 1.22.0 tracked Cursor pstack 0.15.50 at `43fc4fd50d73f4f32cca95cf8563a4c7b24b80c9`. Open Pstack 1.17.0 to 1.21.0 tracked 0.15.36 at `2776ddd2355d6d6c8747d3964600f28daf62f049`. `README-UPSTREAM.md` preserves the upstream pstack README verbatim. `CHANGES.md` and `NOTICE.md` describe the adaptations and provenance.
 
 ## Upstream-only exclusions
 
@@ -48,7 +48,7 @@ The table above is the current Cursor sync point. Open Pstack 1.22.0 tracks Curs
 - `2f87c85`'s fallback chains for a rejected slug and Arena's rule that uses the first slug when the parent's model is unknown are not applied, as for `ab1f702` below. The arena judge stays off the parent's provider.
 - `2f87c85`'s shortened Babysit, Opening a PR and Multi-phase plan are not applied. They fail the landing invariants in `tests/skill-collision-repro.sh`: Babysit's reply command puts placeholder text inside a shell command, Opening a PR's bare `gh pr create` drops `--repo "$base_repo"`, and the short Multi-phase plan drops the fork and stack rules. Multi-phase plan loses only its plan-checker step.
 - The relative "Guide page" links that `2f87c85` puts in `poteto-help` are not applied; the port keeps its GitHub links to the guide.
-- Upstream's 0.15.30 to 0.15.36 manifest bumps in `pstack/plugin.json` and `pstack/.cursor-plugin/plugin.json` from `eb4db2b`, `642289e`, `b1a1298`, `7c7bde7`, `164ced1`, `ab1f702` and `c742dd6`, and the guide edits in `eb4db2b`, `3c0fdb4`, `34b1b7c`, `ab1f702` and `c742dd6`, are not applied, as for the earlier bumps and guide edits above. So are the matching updates to upstream's generated `harness/pstack/claude-code/` tree. The same holds for the 0.15.37 to 0.15.50 manifest bumps, guide edits, harness tree updates and `automations/benny/` edits.
+- Upstream's 0.15.30 to 0.15.36 manifest bumps in `pstack/plugin.json` and `pstack/.cursor-plugin/plugin.json` from `eb4db2b`, `642289e`, `b1a1298`, `7c7bde7`, `164ced1`, `ab1f702` and `c742dd6`, and the guide edits in `eb4db2b`, `3c0fdb4`, `34b1b7c`, `ab1f702` and `c742dd6`, are not applied, as for the earlier bumps and guide edits above. So are the matching updates to upstream's generated `harness/pstack/claude-code/` tree. The same holds for the 0.15.37 to 0.15.51 manifest bumps, guide edits, harness tree updates and `automations/benny/` edits.
 
 ## Local port-patch ledger
 
@@ -77,6 +77,8 @@ The table above is the current Cursor sync point. Open Pstack 1.22.0 tracks Curs
 - **#310 — old defaults in existing sheets**: upstream marks its sheet with `# defaults: 3` and replaces old defaults in an unmarked sheet. The port adapts that to its provider-qualified sheet. `registry/render.ts` puts `# defaults: 3` under the sheet's title, and setup step 2 reads it as a header comment, not a role. In an unmarked sheet only, setup replaces an old Grok default in `feature, refactoring` or `swarm workers`, and an old Opus, Sol and Grok panel in `arena runners`, `arena cross-judge pool` or `interrogate reviewers`, with the role's current default. It then lowers each `@max` to its family's default effort, capped at `xhigh`, lists every change at step 7, and writes the marker. A marked sheet keeps every value, including a Grok role or a `@max` effort chosen later. Upstream's write cap stays out, as the exclusions above say. Keep this during syncs.
 
 - **#310 — worker kickoff rules**: `2f87c85`'s `poteto-mode/worker.md` opens every PR ready for review and fixes the PR title and body. The port opens a PR ready for review unless repository instructions require a draft until named evidence exists, which matches Opening a PR, and applies the title and body format unless repository instructions name another. Keep both clauses during syncs.
+
+- **#323 — no-prose and eval paths**: `aa9d1dfe` adds `/no-prose`, whose audit lists `.cursor/rules/**` and `.cursor/skills/**`. The port lists `.claude/skills/**` beside `AGENTS.md` and `CLAUDE.md`, because Claude Code has no rules folder. The skill keeps upstream's `disable-model-invocation: true`, so it runs only when typed. The Eval playbook's new transcript step reads `~/.claude/projects/<encoded-cwd>/` instead of Cursor's `agent-transcripts/` folder, and its new effort step names the `swarm workers` role instead of a model. `poteto-help` takes the `/no-prose` row and leaves out `make-bot-ui`, as the exclusions above say. Keep these lines during syncs.
 
 - **#253 — T3 Code parent**: Cursor has no T3 Code route. The port adds the `T3 host` section to `provider-dispatch.md`: a lane whose provider T3 offers and has enabled goes through `delegate_task`, and any other lane takes the standalone route of the Claude Code or Codex runtime. `codex-tools.md` points to it, and `setup-pstack/SKILL.md` routes its probes and smoke panel the same way at its existing steps. No other skill body changes. Keep these lines during syncs.
 

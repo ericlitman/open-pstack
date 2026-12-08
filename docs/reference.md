@@ -162,6 +162,7 @@ The table uses the short upstream names. Claude Code exposes each native skill w
 | `/maintain-formal-verification-skill` | bring a formal verification back in line after the code it covers changed, and say whether each failure is drift or a bug (typed only) |
 | `/statechart` | check a TLA+ model or a Lean 4 proof and draw it as Mermaid, with the shortest path to each rule break or unproven gap (typed only) |
 | `/reframe` | learn the expert words for what you are building, then get your description rewritten with them (typed only) |
+| `/no-prose` | cut agent-facing docs, rules and skills: turn enforceable rules into code, types, lints and tests, and prune the rest by blinded ablation (typed only) |
 | `/deslop` | deslop a diff before commit |
 | `/babysit` | monitor an open PR, fix CI/comments, keep it merge-ready |
 | `/thermo-nuclear-code-quality-review` | extremely strict maintainability audit |
