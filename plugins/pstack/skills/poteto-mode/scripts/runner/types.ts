@@ -9,6 +9,7 @@ export const PARENTS = {
       "CLAUDE_CODE_SESSION_ID",
       "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
     ],
+    identityPrefixes: [],
   },
   codex: {
     harness: "Codex",
@@ -23,12 +24,21 @@ export const PARENTS = {
       "CODEX_SANDBOX_NETWORK_DISABLED",
       "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
     ],
+    identityPrefixes: [],
   },
   grok: {
     harness: "Grok",
     native: "spawn_subagent",
     explicitLaneRoute: "runner",
     identity: ["GROK_SESSION_ID", "GROK_AGENT"],
+    identityPrefixes: [],
+  },
+  agy: {
+    harness: "Antigravity CLI",
+    native: "invoke_subagent",
+    explicitLaneRoute: "runner",
+    identity: [],
+    identityPrefixes: ["ANTIGRAVITY_"],
   },
 } as const;
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra", "default"] as const;

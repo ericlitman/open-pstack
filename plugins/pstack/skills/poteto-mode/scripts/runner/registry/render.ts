@@ -14,8 +14,11 @@ export const WRITE_COMMAND = "bun runner/registry/render.ts --write";
 const WRITE_HINT = `Run \`${WRITE_COMMAND}\` from plugins/pstack/skills/poteto-mode/scripts.`;
 const PLUGIN_ROOT = join(import.meta.dir, "../../../../..");
 const AGENT = /^pstack-.*\.md$/;
+export const SHARED_AGENTS_DIR = "agents";
+export const CLAUDE_AGENTS_DIR = "claude-agents";
 export const GROK_AGENTS_DIR = "grok-agents";
-const GROK_AGENTS = ["poteto-agent", "comment-sicko"] as const;
+export const CLAUDE_MANIFEST_PATH = ".claude-plugin/plugin.json";
+const SHARED_AGENTS = ["poteto-agent", "comment-sicko"] as const;
 
 const SHEET_HEADER = [
   "# pstack model configuration",
@@ -175,40 +178,71 @@ export function renderCatalog(registry: Registry): GeneratedFile {
   return { path: CATALOG_PATH, content: lines.join("\n") };
 }
 
-export function renderNativeAgents(registry: Registry): readonly GeneratedFile[] {
+function nativeAgentNames(registry: Registry): readonly { readonly name: string; readonly family: Registry["families"][number]; readonly effort: string }[] {
   return registry.families.filter((family) => family.provider === "claude").flatMap((family) =>
-    effortsOf(family).map((effort) => {
-      const name = `pstack-${family.name}-${effort}`;
-      return {
-        path: `agents/${name}.md`,
-        content: [
-          "---",
-          `name: ${name}`,
-          `description: Native Claude lane for pstack roles configured as ${family.provider}:${family.model}@${effort}.`,
-          `model: ${family.model}`,
-          `effort: ${effort}`,
-          "disallowedTools: Agent, Task",
-          "---",
-          "",
-          `# pstack ${family.label} lane`,
-          "",
-          "Execute only the task and path scope the parent assigns. Read the grounding artifacts by path. Do not choose another model, spawn another agent, or start a pstack workflow. If the assignment is read-only, do not modify files. Return the requested artifact or verdict plus a concise rationale.",
-          "",
-        ].join("\n"),
-      };
-    })
+    effortsOf(family).map((effort) => ({ name: `pstack-${family.name}-${effort}`, family, effort }))
   );
 }
 
+const nativeAgentPath = (name: string): string => `${CLAUDE_AGENTS_DIR}/${name}.md`;
+
+export function claudeManifestAgents(registry: Registry): readonly string[] {
+  return [
+    ...SHARED_AGENTS.map((name) => `${SHARED_AGENTS_DIR}/${name}.md`),
+    ...nativeAgentNames(registry).map(({ name }) => nativeAgentPath(name)),
+  ].map((path) => `./${path}`);
+}
+
+export function renderNativeAgents(registry: Registry): readonly GeneratedFile[] {
+  return nativeAgentNames(registry).map(({ name, family, effort }) => ({
+    path: nativeAgentPath(name),
+    content: [
+      "---",
+      `name: ${name}`,
+      `description: Native Claude lane for pstack roles configured as ${family.provider}:${family.model}@${effort}.`,
+      `model: ${family.model}`,
+      `effort: ${effort}`,
+      "disallowedTools: Agent, Task",
+      "---",
+      "",
+      `# pstack ${family.label} lane`,
+      "",
+      "Execute only the task and path scope the parent assigns. Read the grounding artifacts by path. Do not choose another model, spawn another agent, or start a pstack workflow. If the assignment is read-only, do not modify files. Return the requested artifact or verdict plus a concise rationale.",
+      "",
+    ].join("\n"),
+  }));
+}
+
+export function renderClaudeManifest(registry: Registry, pluginRoot: string): GeneratedFile {
+  const source = read(join(pluginRoot, CLAUDE_MANIFEST_PATH));
+  if (source === null) throw new Error(`missing source manifest ${CLAUDE_MANIFEST_PATH}`);
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(source);
+  } catch (error) {
+    throw new Error(`malformed source manifest ${CLAUDE_MANIFEST_PATH}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) {
+    throw new Error(`malformed source manifest ${CLAUDE_MANIFEST_PATH}: not a JSON object`);
+  }
+  const projected = { ...manifest, agents: claudeManifestAgents(registry) };
+  return { path: CLAUDE_MANIFEST_PATH, content: `${JSON.stringify(projected, null, 2)}\n` };
+}
+
 export function renderGrokAgents(pluginRoot: string): readonly GeneratedFile[] {
-  return GROK_AGENTS.flatMap((name) => {
-    const content = read(join(pluginRoot, `agents/${name}.md`));
+  return SHARED_AGENTS.flatMap((name) => {
+    const content = read(join(pluginRoot, `${SHARED_AGENTS_DIR}/${name}.md`));
     return content === null ? [] : [{ path: `${GROK_AGENTS_DIR}/${name}.md`, content }];
   });
 }
 
 function generated(registry: Registry, pluginRoot: string): readonly GeneratedFile[] {
-  return [renderCatalog(registry), ...renderNativeAgents(registry), ...renderGrokAgents(pluginRoot)];
+  return [
+    renderCatalog(registry),
+    ...renderNativeAgents(registry),
+    renderClaudeManifest(registry, pluginRoot),
+    ...renderGrokAgents(pluginRoot),
+  ];
 }
 
 function read(path: string): string | null {
@@ -228,7 +262,11 @@ function strays(registry: Registry, pluginRoot: string): string[] {
   const expected = new Set(
     [...renderNativeAgents(registry), ...renderGrokAgents(pluginRoot)].map((file) => file.path)
   );
-  return [...listed(pluginRoot, "agents", AGENT), ...listed(pluginRoot, GROK_AGENTS_DIR, /\.md$/)]
+  return [
+    ...listed(pluginRoot, SHARED_AGENTS_DIR, AGENT),
+    ...listed(pluginRoot, CLAUDE_AGENTS_DIR, AGENT),
+    ...listed(pluginRoot, GROK_AGENTS_DIR, /\.md$/),
+  ]
     .filter((path) => !expected.has(path))
     .sort();
 }
@@ -256,7 +294,7 @@ export function writeGenerated(registry: Registry, pluginRoot: string): void {
   for (const path of strays(registry, pluginRoot)) rmSync(join(pluginRoot, path));
 }
 
-export function main(argv: readonly string[], pluginRoot = PLUGIN_ROOT): number {
+function command(argv: readonly string[], pluginRoot: string): number {
   if (argv.length === 1 && argv[0] === "--write") {
     writeGenerated(REGISTRY, pluginRoot);
     return 0;
@@ -269,6 +307,15 @@ export function main(argv: readonly string[], pluginRoot = PLUGIN_ROOT): number 
   }
   process.stderr.write("Usage: bun runner/registry/render.ts --write | --check\n");
   return 64;
+}
+
+export function main(argv: readonly string[], pluginRoot = PLUGIN_ROOT): number {
+  try {
+    return command(argv, pluginRoot);
+  } catch (error) {
+    process.stderr.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
 }
 
 if (import.meta.main) process.exit(main(Bun.argv.slice(2)));

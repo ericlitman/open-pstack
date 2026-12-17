@@ -79,11 +79,22 @@ describe("runner CLI parsing", () => {
     let stdout = "";
     expect(await main(["--help"], Date.now(), { stdout: (value) => { stdout += value; }, stderr: () => {} })).toBe(0);
     expect(stdout).toStartWith(
-      "Usage: pstack-runner --parent <claude|codex|grok> --provider <claude|codex|grok|devin|opencode|dsh|amp|agy|cursor|muse> \\\n"
+      "Usage: pstack-runner --parent <claude|codex|grok|agy> --provider <claude|codex|grok|devin|opencode|dsh|amp|agy|cursor|muse> \\\n"
     );
     const help = stdout.replaceAll("\n", " ");
-    expect(help).toContain("A Grok parent runs every explicit Grok descriptor here");
+    expect(help).toContain("A Grok or Antigravity CLI parent runs every explicit descriptor of its own provider here");
     expect(help).toContain("A Claude or Codex parent rejects its own provider");
+  });
+
+  it("accepts an Antigravity CLI parent for an explicit agy descriptor and names it in the help text", async () => {
+    const args = argv().map((value) =>
+      value === "claude" ? "agy" : value === "codex" ? "agy" : value === "gpt-5.6-sol" ? "any" : value === "max" ? "default" : value
+    );
+    expect(parseArgs(args)).toMatchObject({ parent: "agy", model: "any" });
+    let stdout = "";
+    await main(["--help"], Date.now(), { stdout: (value) => { stdout += value; }, stderr: () => {} });
+    expect(stdout).toContain("--parent <claude|codex|grok|agy>");
+    expect(stdout.replaceAll("\n", " ")).toContain("Antigravity CLI parent");
   });
 
   it("refuses an unnormalized Claude revision with a usage error", async () => {

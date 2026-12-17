@@ -183,7 +183,10 @@ export function childEnvironment(
     ...Object.fromEntries(Object.entries(source).filter(([key]) => keep(key))),
     ...(policy.kind === "allowlist" ? policy.set : undefined),
   };
-  for (const key of PARENTS[lane.parent].identity) delete result[key];
+  const parent: { readonly identity: readonly string[]; readonly identityPrefixes: readonly string[] } = PARENTS[lane.parent];
+  for (const key of Object.keys(result)) {
+    if (parent.identity.includes(key) || parent.identityPrefixes.some((prefix) => key.startsWith(prefix))) delete result[key];
+  }
   return result;
 }
 
