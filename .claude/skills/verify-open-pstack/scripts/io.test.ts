@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { command, freshRoot, isolatedEnv, retainedFile, save, session, sha256, treeHash } from './io.ts';
+import { agyEnv, agyInstallEnv, command, freshRoot, isolatedEnv, retainedFile, save, session, sha256, treeHash } from './io.ts';
 
 const roots: string[] = [];
 async function fixture(): Promise<string> {
@@ -77,6 +77,57 @@ describe('private values and retained file boundaries', () => {
     } finally {
       for (const name of ['HOME', 'USER', 'LOGNAME', 'PATH', 'CLAUDE_CONFIG_DIR'] as const) {
         if (previous[name] === undefined) delete process.env[name]; else process.env[name] = previous[name];
+      }
+    }
+  });
+
+  test('agy environments strip ANTIGRAVITY_* and daily AGY_CONFIG_DIR while isolating install HOME vs Keychain HOME', () => {
+    const saved = {
+      HOME: process.env.HOME, USER: process.env.USER, LOGNAME: process.env.LOGNAME, PATH: process.env.PATH,
+      AGY_CONFIG_DIR: process.env.AGY_CONFIG_DIR, ANTIGRAVITY_AGENT: process.env.ANTIGRAVITY_AGENT,
+      ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID, GH_TOKEN: process.env.GH_TOKEN,
+    };
+    process.env.HOME = '/Users/operator';
+    process.env.USER = 'operator-user';
+    process.env.LOGNAME = 'operator-login';
+    process.env.PATH = '/opt/bin:/usr/bin:/bin';
+    process.env.AGY_CONFIG_DIR = '/Users/operator/.gemini/config';
+    process.env.ANTIGRAVITY_AGENT = '1';
+    process.env.ANTIGRAVITY_CONVERSATION_ID = 'parent-session';
+    process.env.GH_TOKEN = 'publisher-secret';
+    try {
+      const runtime = agyEnv('/run/state', '/run/state/install/.gemini/config', {
+        extra: { ANTIGRAVITY_SIDECAR: 'leak', AGY_CONFIG_DIR: '/wrong', HTTP_PROXY: 'http://127.0.0.1:8080' },
+      });
+      expect(runtime.HOME).toBe('/Users/operator');
+      expect(runtime.USER).toBe('operator-user');
+      expect(runtime.LOGNAME).toBe('operator-login');
+      expect(runtime.AGY_CONFIG_DIR).toBe('/run/state/install/.gemini/config');
+      expect(runtime.CODEX_HOME).toBe('/run/state/.codex');
+      expect(runtime.TMPDIR).toBe('/run/state/tmp');
+      expect(runtime.XDG_CONFIG_HOME).toBe('/run/state/.config');
+      expect(runtime.XDG_CACHE_HOME).toBe('/run/state/.cache');
+      expect(runtime.GH_CONFIG_DIR).toBe('/run/state/.config/gh');
+      expect(runtime.GIT_CONFIG_GLOBAL).toBe('/dev/null');
+      expect(runtime.HTTP_PROXY).toBe('http://127.0.0.1:8080');
+      expect(runtime.GH_TOKEN).toBeUndefined();
+      expect(Object.keys(runtime).some(k => k.startsWith('ANTIGRAVITY_'))).toBe(false);
+      expect(() => agyEnv('/run/state', 'relative/config')).toThrow('absolute run-owned');
+
+      const install = agyInstallEnv('/run/state/install');
+      expect(install.HOME).toBe('/run/state/install');
+      expect(install.TMPDIR).toBe('/run/state/install/tmp');
+      expect(install.XDG_CONFIG_HOME).toBe('/run/state/install/.config');
+      expect(install.XDG_CACHE_HOME).toBe('/run/state/install/.cache');
+      expect(install.GH_CONFIG_DIR).toBe('/run/state/install/.config/gh');
+      expect(install.AGY_CONFIG_DIR).toBeUndefined();
+      expect(install.CLAUDE_CONFIG_DIR).toBeUndefined();
+      expect(install.GH_TOKEN).toBeUndefined();
+      expect(Object.keys(install).some(k => k.startsWith('ANTIGRAVITY_'))).toBe(false);
+      expect(() => agyInstallEnv('relative/install')).toThrow('absolute run-owned');
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name]; else process.env[name] = value;
       }
     }
   });

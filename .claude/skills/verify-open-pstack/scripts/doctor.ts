@@ -1,11 +1,12 @@
 import { mkdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { command, isolatedEnv, save, type Command } from './io.ts';
+import { agyLoginProbe, type AgyProbe } from './agy.ts';
+import { agyEnv, agyInstallEnv, command, isolatedEnv, save, type Command } from './io.ts';
 import { linkCodexAuth, removeCodexHome } from './isolation.ts';
 import { HARNESSES, type Harness } from './types.ts';
 
 export class LoginRequired extends Error {}
-const CLAUDE_FIX = 'run `claude auth login` from a shell on this Mac, not over SSH', CODEX_FIX = 'run `codex login` on this Mac', GROK_FIX = 'run `grok login` on this Mac';
+const CLAUDE_FIX = 'run `claude auth login` from a shell on this Mac, not over SSH', CODEX_FIX = 'run `codex login` on this Mac', GROK_FIX = 'run `grok login` on this Mac', AGY_FIX = 'run `agy login` on this Mac';
 
 export async function t3Binary(): Promise<string> {
   const runtime = join(process.env.HOME ?? '', '.t3/runtime');
@@ -14,7 +15,7 @@ export async function t3Binary(): Promise<string> {
   return join(runtime, 'versions', activeVersion, 't3');
 }
 
-export async function doctor(root: string, run: Command = command, platform = process.platform, candidate = false, harnesses: readonly Harness[] = HARNESSES): Promise<void> {
+export async function doctor(root: string, run: Command = command, platform = process.platform, candidate = false, harnesses: readonly Harness[] = HARNESSES, probeAgy: AgyProbe = agyLoginProbe): Promise<void> {
   const report: Record<string, unknown> = { platform, candidate, date: new Date().toISOString(), skill: await realpath(join(import.meta.dir, '..')), checks: {} };
   const checks = report.checks as Record<string, string>;
   try {
@@ -29,6 +30,22 @@ export async function doctor(root: string, run: Command = command, platform = pr
       const help = await run(['grok', 'agent', '--help'], { env });
       for (const flag of ['--plugin-dir', '--no-leader', '--model', '--reasoning-effort']) if (!help.includes(flag)) throw new Error(`Grok agent missing ${flag}`);
       checks['grok agent --help'] = help;
+    }
+    if (harnesses.includes('agy')) {
+      const agyHome = join(root, 'probe-agy-home');
+      for (const dir of ['tmp', '.config/gh', '.cache']) await mkdir(join(agyHome, dir), { recursive: true, mode: 0o700 });
+      const agyCapEnv = agyInstallEnv(agyHome);
+      checks.agy = (await run(['agy', '--version'], { env: agyCapEnv })).trim();
+      const acpHelp = await run(['agy', 'acp', '--help'], { env: agyCapEnv, mergeStderr: true });
+      for (const flag of ['--gemini-dir', '--app-data-dir', '--stdio']) {
+        if (!acpHelp.includes(flag)) throw new Error(`Antigravity ACP missing ${flag}`);
+      }
+      checks['agy acp --help'] = acpHelp;
+      const pluginHelp = await run(['agy', 'plugin', '--help'], { env: agyCapEnv, mergeStderr: true });
+      for (const token of ['install', 'list [--json]', 'validate', '--strict', '--json']) {
+        if (!pluginHelp.includes(token)) throw new Error(`Antigravity plugin CLI missing ${token}`);
+      }
+      checks['agy plugin --help'] = pluginHelp;
     }
     const claude = await run(['claude', '--help'], { env });
     for (const flag of ['--plugin-dir', '--settings']) if (!claude.includes(flag)) throw new Error(`Claude isolation missing ${flag}`);
@@ -50,6 +67,22 @@ export async function doctor(root: string, run: Command = command, platform = pr
       try { models = await run(['grok', 'models'], { env }); } catch {}
       if (!/^You are logged in\b/m.test(models)) throw new LoginRequired(`Grok login check failed: \`grok models\` did not report a login; ${GROK_FIX}`);
       checks['grok login'] = 'logged in';
+    }
+    if (!candidate && harnesses.includes('agy')) {
+      const geminiDir = join(root, 'probe-agy-gemini'), configHome = join(geminiDir, 'config'), agyCwd = join(root, 'probe-agy-cwd');
+      for (const dir of [configHome, join(geminiDir, 'antigravity-cli'), agyCwd]) await mkdir(dir, { recursive: true, mode: 0o700 });
+      try {
+        await probeAgy({
+          geminiDir,
+          cwd: agyCwd,
+          env: agyEnv(home, configHome),
+          transcript: join(root, 'probe-agy-acp.jsonl'),
+          stderr: join(root, 'probe-agy-acp.stderr'),
+        });
+        checks['agy login'] = 'logged in';
+      } catch {
+        throw new LoginRequired(`Antigravity login check failed: isolated \`agy acp\` session/new failed; ${AGY_FIX}`);
+      }
     }
     if (!candidate && harnesses.includes('codex')) {
       let linked = false;

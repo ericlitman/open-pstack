@@ -15,7 +15,7 @@ export function receipt(selfTest = false): Receipt {
   r.selection = classify([{ filename: 'README.md' }], registry);
   return r;
 }
-const withGrok = (features: string[]) => [...features, 'grok:dispatch', 'grok:setup'].sort();
+const withParents = (features: string[]) => [...features, 'agy:dispatch', 'agy:setup', 'grok:dispatch', 'grok:setup'].sort();
 const both = (...features: string[]): string[] => HARNESSES.flatMap(h => features.map(f => `${h}:${f}`)).sort();
 export function evidence(r: Receipt): void {
   for (const harness of requiredHarnesses(r)) {
@@ -53,7 +53,7 @@ describe('registry and ownership', () => {
   test('markdown instructions are runtime', () => {
     for (const filename of ['plugins/pstack/skills/architect/SKILL.md', 'plugins/pstack/skills/architect/references/guide.md']) {
       const s = classify([{ filename }], registry);
-      expect(s.features).toEqual(withGrok(both('skill-invocation:architect')));
+      expect(s.features).toEqual(withParents(both('skill-invocation:architect')));
       expect(s.noRuntime).toBe(false);
     }
   });
@@ -77,48 +77,80 @@ describe('registry and ownership', () => {
     expect(requiredHarnesses(r)).toEqual(['claude', 'codex', 't3']);
     expect(requiredFeatures(r, 't3')).toEqual(['dispatch', 'setup']);
   });
-  test('every runtime ownership permits naming both Grok features; assets, version-only manifests and non-runtime paths do not', () => {
-    const reach = (file: ChangedFile) => classify([file], registry).features.filter(f => f.startsWith('grok:'));
+  test('every runtime ownership permits naming both Grok and Agy features; assets, version-only manifests and non-runtime paths do not', () => {
+    const reach = (file: ChangedFile) => classify([file], registry).features.filter(f => f.startsWith('grok:') || f.startsWith('agy:'));
     for (const filename of ['plugins/pstack/skills/poteto-mode/references/provider-dispatch.md', 'plugins/pstack/skills/poteto-mode/references/codex-tools.md',
-      'plugins/pstack/.grok-plugin/plugin.json', 'plugins/pstack/grok-agents/poteto-agent.md', 'plugins/pstack/grok-agents/comment-sicko.md',
+      'plugins/pstack/.grok-plugin/plugin.json', 'plugins/pstack/.antigravity-plugin/plugin.json', 'plugins/pstack/hooks/hooks.json',
+      'plugins/pstack/grok-agents/poteto-agent.md', 'plugins/pstack/grok-agents/comment-sicko.md',
       'plugins/pstack/skills/poteto-mode/references/model-catalog.md', 'plugins/pstack/skills/poteto-mode/SKILL.md',
       'plugins/pstack/skills/poteto-mode/scripts/runner/types.ts', 'plugins/pstack/skills/poteto-mode/scripts/runner/registry/index.ts',
       'plugins/pstack/skills/poteto-mode/scripts/runner/registry/render.ts', 'plugins/pstack/skills/setup-pstack/SKILL.md',
-      '.claude/skills/verify-open-pstack/scripts/io.ts', '.claude/skills/verify-open-pstack/scripts/grok.ts',
+      '.claude/skills/verify-open-pstack/scripts/io.ts', '.claude/skills/verify-open-pstack/scripts/grok.ts', '.claude/skills/verify-open-pstack/scripts/agy.ts',
       '.claude/skills/verify-open-pstack/scripts/a-new-helper.ts', 'plugins/pstack/skills/arena/references/a-new-reference.md',
-      'plugins/pstack/skills/poteto-mode/scripts/resolve-codex-transcript.ts']) expect(reach({ filename })).toEqual(['grok:dispatch', 'grok:setup']);
+      'plugins/pstack/skills/poteto-mode/scripts/resolve-codex-transcript.ts']) {
+      expect(reach({ filename })).toEqual(['agy:dispatch', 'agy:setup', 'grok:dispatch', 'grok:setup']);
+    }
     expect(reach({ filename: 'plugins/pstack/assets/logo.png' })).toEqual([]);
     expect(reach({ filename: 'plugins/pstack/.claude-plugin/plugin.json', versionOnly: true })).toEqual([]);
+    expect(reach({ filename: 'plugins/pstack/.codex-plugin/plugin.json', versionOnly: true })).toEqual([]);
     expect(reach({ filename: '.mergify.yml' })).toEqual([]);
     expect(() => classify([{ filename: 'plugins/pstack/unknown/file.ts' }], registry)).toThrow('Unmapped path');
+
     const r = receipt(true);
     r.runFeatures = ['grok:dispatch', 'grok:setup'];
     expect(requiredHarnesses(r)).toEqual(['claude', 'codex', 'grok']);
     expect(requiredFeatures(r, 'grok')).toEqual(['dispatch', 'setup']);
     for (const feature of requiredFeatures(r, 'grok')) expect(recipe(feature, 'grok')).toHaveLength(1);
     expect(() => recipe('project-skill', 'grok')).toThrow('missing-recipe:grok/project-skill');
+
+    const agyReceipt = receipt(true);
+    agyReceipt.runFeatures = ['agy:dispatch', 'agy:setup'];
+    expect(requiredHarnesses(agyReceipt)).toEqual(['claude', 'codex', 'agy']);
+    expect(requiredFeatures(agyReceipt, 'agy')).toEqual(['dispatch', 'setup']);
+    expect(recipe('dispatch', 'agy')).toHaveLength(1);
+    expect(recipe('setup', 'agy').map(c => c.id)).toEqual(['configure', 'always-on']);
+    expect(() => recipe('project-skill', 'agy')).toThrow('missing-recipe:agy/project-skill');
+    expect(() => recipe('hook:startup', 'agy')).toThrow('missing-recipe:agy/hook:startup');
   });
-  test('the Grok manifest is shared runtime with no version-only startup reach, because the hook does not fire in Grok', () => {
-    for (const versionOnly of [false, true]) {
-      const s = classify([{ filename: 'plugins/pstack/.grok-plugin/plugin.json', versionOnly }], registry);
-      for (const feature of both('setup', 'runner', 'shipped-tools')) expect(s.features).toContain(feature);
-      expect(s.features).toContain('grok:dispatch');
-      expect(s.skills).toEqual([...registry.skills].sort());
+  test('the Grok and Antigravity manifests are shared runtime with no version-only startup reach, because the hook does not fire there', () => {
+    for (const filename of ['plugins/pstack/.grok-plugin/plugin.json', 'plugins/pstack/.antigravity-plugin/plugin.json']) {
+      for (const versionOnly of [false, true]) {
+        const s = classify([{ filename, versionOnly }], registry);
+        for (const feature of both('setup', 'runner', 'shipped-tools')) expect(s.features).toContain(feature);
+        expect(s.features).toContain('grok:dispatch');
+        expect(s.features).toContain('agy:dispatch');
+        expect(s.features).not.toContain('agy:hook:startup');
+        expect(s.skills).toEqual([...registry.skills].sort());
+      }
     }
   });
   test('poteto-mode SKILL.md also reaches the Claude agent that preloads it', () => {
     const s = classify([{ filename: 'plugins/pstack/skills/poteto-mode/SKILL.md' }], registry);
-    expect(s.features).toEqual(withGrok([...both('skill-invocation:poteto-mode'), 'claude:agent-preload:poteto-agent']));
+    expect(s.features).toEqual(withParents([...both('skill-invocation:poteto-mode'), 'claude:agent-preload:poteto-agent']));
   });
   const CATALOG = 'plugins/pstack/skills/poteto-mode/references/model-catalog.md';
-  test('catalog-only changes select catalog, setup and runner and no skill check', () => {
-    for (const filename of [CATALOG, 'plugins/pstack/agents/pstack-opus-max.md', 'plugins/pstack/agents/pstack-fable-low.md',
-      'plugins/pstack/agents/pstack-sonnet-max.md', 'plugins/pstack/agents/pstack-opus-5-5-low.md',
+  test('catalog-only changes select catalog, setup and runner across exact legacy and claude-agents paths, including the full 25-agent rename diff', () => {
+    const legacyAgents = registry.catalog.filter(p => p.startsWith('plugins/pstack/agents/pstack-'));
+    const claudeAgents = registry.catalog.filter(p => p.startsWith('plugins/pstack/claude-agents/pstack-'));
+    expect(legacyAgents).toHaveLength(25);
+    expect(claudeAgents).toHaveLength(25);
+    expect(claudeAgents.map(p => p.replace('/claude-agents/', '/agents/'))).toEqual(legacyAgents);
+
+    for (const filename of [CATALOG, ...legacyAgents, ...claudeAgents,
       'plugins/pstack/skills/poteto-mode/scripts/runner/registry/models.ts']) {
       const s = classify([{ filename }], registry);
       expect(s.skills).toEqual([]);
-      expect(s.features).toEqual(withGrok(both('catalog', 'runner', 'setup')));
+      expect(s.features).toEqual(withParents(both('catalog', 'runner', 'setup')));
     }
+
+    const fullRename = legacyAgents.map((previous_filename, index) => ({
+      previous_filename,
+      filename: claudeAgents[index]!,
+    }));
+    const renamedSelection = classify(fullRename, registry);
+    expect(renamedSelection.skills).toEqual([]);
+    expect(renamedSelection.features).toEqual(withParents(both('catalog', 'runner', 'setup')));
+
     const PROVIDERS = 'plugins/pstack/skills/poteto-mode/scripts/runner/providers/';
     for (const [filename, writers] of [
       ['grok.ts', 'writers'], ['shared.ts', 'writers'], ['adapter-suite.ts', 'writers'], ['fixtures/claude/stream.jsonl', 'writers'],
@@ -126,24 +158,25 @@ describe('registry and ownership', () => {
       ['amp.test.ts', 'writers:amp'], ['fixtures/amp/lockdown-settings.json', 'writers:amp'], ['dsh-preflight.yml', 'writers:dsh'],
     ]) {
       expect([filename, classify([{ filename: `${PROVIDERS}${filename}` }], registry).features])
-        .toEqual([filename, withGrok(both('catalog', 'runner', 'setup', writers!))]);
+        .toEqual([filename, withParents(both('catalog', 'runner', 'setup', writers!))]);
     }
   });
   test('a renamed or deleted catalog path keeps catalog ownership', () => {
-    for (const previous_filename of [CATALOG, 'plugins/pstack/agents/pstack-opus-max.md']) {
+    for (const previous_filename of [CATALOG, 'plugins/pstack/agents/pstack-opus-max.md', 'plugins/pstack/claude-agents/pstack-opus-max.md']) {
       expect(classify([{ filename: 'docs/moved.md', previous_filename }], registry).features)
-        .toEqual(withGrok(both('catalog', 'runner', 'setup')));
+        .toEqual(withParents(both('catalog', 'runner', 'setup')));
     }
   });
   test('a catalog change mixed with a shared reference or a skill keeps their checks', () => {
     const shared = classify([{ filename: CATALOG }, { filename: 'plugins/pstack/skills/poteto-mode/references/provider-dispatch.md' }], registry);
     expect(shared.skills).toEqual([...registry.skills].sort());
     for (const feature of both('catalog', 'setup', 'runner', 'shipped-tools')) expect(shared.features).toContain(feature);
-    const skill = classify([{ filename: 'plugins/pstack/agents/pstack-opus-max.md' }, { filename: 'plugins/pstack/skills/arena/SKILL.md' }], registry);
-    expect(skill.features).toEqual(withGrok(both('catalog', 'runner', 'setup', 'skill-invocation:arena')));
+    const skill = classify([{ filename: 'plugins/pstack/claude-agents/pstack-opus-max.md' }, { filename: 'plugins/pstack/skills/arena/SKILL.md' }], registry);
+    expect(skill.features).toEqual(withParents(both('catalog', 'runner', 'setup', 'skill-invocation:arena')));
   });
   test('an unlisted generated agent fails closed', () => {
     expect(() => classify([{ filename: 'plugins/pstack/agents/pstack-retired-max.md' }], registry)).toThrow('Unmapped path');
+    expect(() => classify([{ filename: 'plugins/pstack/claude-agents/pstack-retired-max.md' }], registry)).toThrow('Unmapped path');
     expect(classify([{ filename: 'plugins/pstack/agents/poteto-agent.md' }], registry).skills).toEqual([...registry.skills].sort());
   });
   test('installed logo changes require only their actual Codex manifest consumer', () => {
@@ -208,7 +241,7 @@ describe('registry and ownership', () => {
       ['bootstrap.ts', 'shipped-tools:watch-pr'], ['watch-pr/github.ts', 'shipped-tools:watch-pr'], ['watch-pr/watch-pr', 'shipped-tools:watch-pr'],
       ['package.json', 'shipped-tools:watch-pr'], ['bun.lock', 'shipped-tools:watch-pr'], ['worktree-audit.sh', 'shipped-tools'],
     ]) {
-      expect([filename, classify([{ filename: `${scripts}${filename}` }], registry).features]).toEqual([filename, withGrok(both(feature!))]);
+      expect([filename, classify([{ filename: `${scripts}${filename}` }], registry).features]).toEqual([filename, withParents(both(feature!))]);
     }
     for (const harness of HARNESSES) expect(recipe('shipped-tools:watch-pr', harness).map(c => c.id)).toEqual(['watch-pr', 'startup']);
   });
@@ -217,7 +250,7 @@ describe('registry and ownership', () => {
     for (const file of [{ filename: path }, { filename: path.replace('.ts', '') }, { filename: 'docs/removed-resolver.md', previous_filename: path }]) {
       const s = classify([file], registry);
       expect(s.skills).toEqual(['reflect']);
-      expect(s.features).toEqual(withGrok(both('skill-invocation:reflect')));
+      expect(s.features).toEqual(withParents(both('skill-invocation:reflect')));
     }
     expect(() => classify([{ filename: path.replace('.ts', '.py') }], registry)).toThrow('Unmapped path');
     expect(classify([{ filename: path.replace('.ts', '.test.ts') }], registry).noRuntime).toBe(true);
@@ -236,7 +269,7 @@ describe('registry and ownership', () => {
     const r = receipt(true);
     r.selection = classify([{ filename: '.claude/skills/verify-open-pstack/scripts/verify.ts' }], registry);
     expect(r.selection.noRuntime).toBe(false);
-    expect(r.selection.features).toEqual(withGrok(both('project-skill')));
+    expect(r.selection.features).toEqual(withParents(both('project-skill')));
     evidence(r);
     expect(() => completeEvidence(r)).not.toThrow();
   });
@@ -244,7 +277,7 @@ describe('registry and ownership', () => {
     const path = '.claude/skills/verify-open-pstack/features/recipes.ts';
     const expected = [...both('catalog', 'setup', 'runner', 'shipped-tools', 'shipped-tools:watch-pr', 'hook:startup', 'project-skill', 'writers',
       ...WRITER_PROVIDERS.map(provider => `writers:${provider}`),
-      ...registry.skills.map(skill => `skill-invocation:${skill}`)), 'claude:agent-preload:poteto-agent', 'grok:dispatch', 'grok:setup', 't3:dispatch', 't3:setup'].sort();
+      ...registry.skills.map(skill => `skill-invocation:${skill}`)), 'agy:dispatch', 'agy:setup', 'claude:agent-preload:poteto-agent', 'grok:dispatch', 'grok:setup', 't3:dispatch', 't3:setup'].sort();
     for (const file of [{ filename: path }, { filename: 'docs/moved.md', previous_filename: path }]) {
       const s = classify([file], registry);
       expect(s.features).toEqual(expected);
@@ -260,7 +293,7 @@ describe('registry and ownership', () => {
   test('nearby verifier documentation retains only project proof', () => {
     for (const filename of ['.claude/skills/verify-open-pstack/features/README.md',
       '.claude/skills/verify-open-pstack/features/skill-invocation.md']) {
-      expect(classify([{ filename }], registry).features).toEqual(withGrok(both('project-skill')));
+      expect(classify([{ filename }], registry).features).toEqual(withParents(both('project-skill')));
     }
   });
   test('shared recipe expansion survives overlapping catalog ownership without broadening ordinary catalog paths', () => {
@@ -279,7 +312,7 @@ describe('registry and ownership', () => {
     for (const filename of ['AGENTS.md', 'CLAUDE.md', 'tests/skill-collision-repro.sh', '.github/workflows/ci.yml', 'package.json']) {
       const s = classify([{ filename }], registry);
       expect(s.noRuntime).toBe(false);
-      expect(s.features).toEqual(withGrok(both('project-skill')));
+      expect(s.features).toEqual(withParents(both('project-skill')));
       expect(classify([{ filename: 'docs/moved.md', previous_filename: filename }], registry).noRuntime).toBe(false);
     }
   });

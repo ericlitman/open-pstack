@@ -100,3 +100,42 @@ test('parent doctor checks Grok only when a grok feature is named, from CLI outp
   await expect(doctor(await fixture(), async args => args.join(' ') === 'grok models' ? 'Not logged in' : run(args), 'darwin', false, ['grok'])).rejects.toBeInstanceOf(LoginRequired);
   await expect(doctor(await fixture(), async args => args.join(' ') === 'grok agent --help' ? '--model' : run(args), 'darwin', false, ['grok'])).rejects.toThrow('Grok agent missing --plugin-dir');
 });
+test('parent doctor checks agy only when an agy feature is named, using isolated HOME and an ACP session/new probe', async () => {
+  const root = await fixture(), calls: { args: string[]; home?: string; agyConfig?: string }[] = [], probes: { geminiDir: string; env: Record<string, string> }[] = [];
+  const run: Command = async (args, options) => {
+    calls.push({ args, home: options?.env?.HOME, agyConfig: options?.env?.AGY_CONFIG_DIR });
+    if (args.join(' ') === 'agy acp --help') return '--gemini-dir --app-data-dir --stdio';
+    if (args.join(' ') === 'agy plugin --help') return 'install list [--json] validate --strict --json';
+    if (args.join(' ') === 'claude auth status') return '{"loggedIn": true}';
+    return capability(args)!;
+  };
+  await doctor(root, run, 'darwin', false, ['claude'], async (p) => { probes.push(p); });
+  expect(calls.some(c => c.args[0] === 'agy')).toBe(false);
+  expect(probes).toHaveLength(0);
+
+  const agyRoot = await fixture();
+  await doctor(agyRoot, run, 'darwin', false, ['agy'], async (p) => { probes.push(p); });
+  const agyCalls = calls.filter(c => c.args[0] === 'agy');
+  expect(agyCalls.map(c => c.args.join(' '))).toEqual(['agy --version', 'agy acp --help', 'agy plugin --help']);
+  for (const call of agyCalls) {
+    expect(call.home).toBe(join(agyRoot, 'probe-agy-home'));
+    expect(call.agyConfig).toBeUndefined();
+  }
+  expect(probes).toHaveLength(1);
+  expect(probes[0]!.geminiDir).toBe(join(agyRoot, 'probe-agy-gemini'));
+  expect(probes[0]!.env.HOME).toBe(process.env.HOME!);
+  expect(probes[0]!.env.AGY_CONFIG_DIR).toBe(join(agyRoot, 'probe-agy-gemini/config'));
+  expect(JSON.parse(await readFile(join(agyRoot, 'doctor.json'), 'utf8')).checks['agy login']).toBe('logged in');
+
+  const candidateRoot = await fixture();
+  probes.length = 0;
+  await doctor(candidateRoot, run, 'darwin', true, ['agy'], async (p) => { probes.push(p); });
+  expect(probes).toHaveLength(0);
+
+  await expect(doctor(await fixture(), run, 'darwin', false, ['agy'], async () => { throw new Error('agy-acp:session/new:Authentication required'); }))
+    .rejects.toBeInstanceOf(LoginRequired);
+  await expect(doctor(await fixture(), async (args, opt) => args.join(' ') === 'agy acp --help' ? '--stdio' : run(args, opt), 'darwin', false, ['agy'], async () => {}))
+    .rejects.toThrow('Antigravity ACP missing --gemini-dir');
+  await expect(doctor(await fixture(), async (args, opt) => args.join(' ') === 'agy plugin --help' ? 'install list [--json] validate --json' : run(args, opt), 'darwin', false, ['agy'], async () => {}))
+    .rejects.toThrow('Antigravity plugin CLI missing --strict');
+});

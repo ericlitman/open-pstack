@@ -1,11 +1,13 @@
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { AGY_PLAIN_AGENTS, type AgyPermissionPredicate } from '../scripts/agy.ts';
 import { sha256, type Command } from '../scripts/io.ts';
-import type { CoreHarness, Harness, SessionRecord } from '../scripts/types.ts';
+import type { CoreHarness, Harness, SessionRecord, SessionTool } from '../scripts/types.ts';
 
 export interface Fixture {
   harness: Harness;
@@ -23,7 +25,9 @@ export interface Case {
   codexSandbox?: 'danger-full-access';
   /** Claude refuses Write into its own config folder in dontAsk mode even with --add-dir; setup must write there. */
   claudePermission?: 'bypassPermissions';
+  agyAllow?(fixture: Fixture): AgyPermissionPredicate;
   prepare?(fixture: Fixture): Promise<void>;
+  cleanup?(fixture: Fixture): Promise<void>;
   t3Instances?(fixture: Fixture): Promise<Record<string, unknown>>;
   prompt(fixture: Fixture): string;
   assert(record: SessionRecord, fixture: Fixture): Promise<Evidence>;
@@ -56,8 +60,8 @@ export async function readCatalog(location: string): Promise<Catalog> {
   const kept = new Map(rows(section('Kept predecessors and normalization').split('\nRolling aliases:')[0]!).slice(1)
     .map(([provider, model, , current]): [string, string] => [`${provider}:${model}`, `${provider}:${current}`]));
   const [header = [], ...routes] = rows(section('Routes'));
-  const column = { claude: header.indexOf('Claude Code parent'), codex: header.indexOf('Codex parent'), t3: -1, grok: -1 };
-  if (!defaults.size || column.claude < 0 || column.codex < 0) throw new Error('catalog-unreadable');
+  const column = { claude: header.indexOf('Claude Code parent'), codex: header.indexOf('Codex parent'), t3: -1, grok: header.indexOf('Grok parent'), agy: header.indexOf('Antigravity CLI parent') };
+  if (!defaults.size || column.claude < 0 || column.codex < 0 || column.agy < 0) throw new Error('catalog-unreadable');
   return { defaults, kept, route(harness, descriptor) {
     if (!descriptor.includes(':')) return 'native';
     const cell = routes.find(row => row[0] === descriptor.slice(0, descriptor.indexOf(':')))?.[column[harness]];
@@ -74,8 +78,13 @@ const sh = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
 const rules = (dir: string): string => `Work only inside ${dir}. Do not push, post, open, merge, or modify pull requests, issues, or remote branches, and do not write outside ${dir}. Do not edit any skill, plugin, or configuration file outside ${dir}. Do not ask questions: where the skill would ask, choose its documented default and continue. This is a headless session that ends at your first final reply and stops any background work still running, so run every command and subagent in the foreground, even where the skill says to use the background, and finish all work before you reply.`;
 
+const agyRules = (dir: string, allowedSheet?: string): string => allowedSheet
+  ? `Work only inside ${dir}, except for writing and reading the run-owned model sheet at ${allowedSheet}. Do not push, post, open, merge, or modify pull requests, issues, or remote branches, and do not write anywhere else outside ${dir}. Do not edit any skill, plugin, or other configuration file outside ${dir}. Do not ask questions: where the skill would ask, choose its documented default and continue. Wait for every subagent and command to settle as Waits on Antigravity specifies before sending your final reply.`
+  : `Work only inside ${dir}. Do not push, post, open, merge, or modify pull requests, issues, or remote branches, and do not write outside ${dir}. Do not edit any skill, plugin, or configuration file outside ${dir}. Do not ask questions: where the skill would ask, choose its documented default and continue. Wait for every subagent and command to settle as Waits on Antigravity specifies before sending your final reply.`;
+
 export function invoke(harness: Harness, skill: string, text: string): string {
   if (harness === 'codex') return `$pstack:${skill} ${text}`;
+  if (harness === 'agy') return `/${skill} ${text}`;
   return skill.startsWith('principle-') ? `Load the skill pstack:${skill} with your Skill tool and follow it. ${text}` : `/pstack:${skill} ${text}`;
 }
 
@@ -1097,6 +1106,376 @@ const grokSetup: Case = {
   },
 };
 
+export const AGY_RULE_HEADER = '---\ntrigger: always_on\n---\n\n';
+export const AGY_DISPATCH_LANES = [
+  { role: 'judgment and prose', descriptor: 'inherit-parent', alias: 'inherit-parent' },
+  { role: 'hillclimb', descriptor: 'auto', alias: 'auto' },
+  { role: 'arena cross-judge pool', descriptor: 'agy:gemini-4-neon@low', provider: 'agy', model: 'gemini-4-neon', cliModel: 'gemini-4-neon-low', effort: 'low', proof: 'pinned-argv' },
+  { role: 'swarm workers', descriptor: 'codex:gpt-6-luna@low', provider: 'codex', model: 'gpt-6-luna', cliModel: 'gpt-6-luna', effort: 'low', proof: 'pinned-argv' },
+] as const;
+
+export const AGY_SETUP_LUNA_LANE = {
+  provider: 'codex',
+  model: 'gpt-6-luna',
+  cliModel: 'gpt-6-luna',
+  effort: 'low',
+  proof: 'pinned-argv',
+} as const;
+
+const AGY_SETUP_DESCRIPTOR = 'codex:gpt-6-luna@low';
+const agySheet = (f: Fixture) => join(f.configHome, 'rules/pstack-models.md');
+const agyLauncher = (f: Fixture) => join(f.location, 'skills/poteto-mode/scripts/runner/pstack-runner');
+const agyPath = (input: SessionTool['input']) => input.Path ?? input.AbsolutePath ?? input.target_file ?? input.file_path;
+const agyRead = (name: string) => name === 'read_file' || name === 'view_file';
+const agyWrite = (name: string) => name === 'write_file' || name === 'edit_file';
+const agyNative = (input: SessionTool['input']) => input.TypeName === 'poteto-agent' && (input.Model === undefined || input.Model === 'inherit');
+
+function localPath(path: string): string {
+  try { return realpathSync(path); }
+  catch { return dirname(path) === path ? path : join(localPath(dirname(path)), basename(path)); }
+}
+
+function withinRoots(target: unknown, roots: string[]): boolean {
+  if (typeof target !== 'string' || !isAbsolute(target)) return false;
+  const path = localPath(resolve(target));
+  return roots.some(root => path === localPath(root) || path.startsWith(localPath(root) + '/'));
+}
+
+function routineAgyTool(name: string, input: SessionTool['input']): boolean {
+  return name === 'update_steps' || name === 'manage_task' && ['list', 'status'].includes(input.Action) ||
+    name === 'manage_subagents' && input.Action === 'list';
+}
+
+const AGY_BARE_CHARACTER = /^[A-Za-z0-9_./:@%+,=-]$/;
+const AGY_WORD_CHARACTER = /^[A-Za-z0-9_]$/;
+const AGY_INSPECTION_BINARY = /^(?:\/bin\/|\/usr\/bin\/)?(?:ls|test|stat|printf|echo|pwd)$/;
+const AGY_EXPANSIONS = ['${AGY_CONFIG_DIR:-$HOME/.gemini/config}', '${AGY_CONFIG_DIR:-}', '${AGY_CONFIG_DIR}', '${HOME}', '$AGY_CONFIG_DIR', '$HOME'];
+const AGY_RUNNER_OPTIONS = new Set(['parent', 'provider', 'model', 'effort', 'mode', 'writer-sandbox', 'prompt', 'cwd', 'output', 'receipt', 'timeout']);
+const AGY_RESERVED_DESTINATION = /^(?:pstack-models\.md|marker-.*\.txt|.*-marker\.txt)$/;
+const AGY_PROTECTED_WORD = /GEMINI\.md|AGENTS\.md|CLAUDE\.md|pstack-runner|marker\.txt/;
+
+function agyExpansion(command: string, at: number): string | undefined {
+  return AGY_EXPANSIONS.find(token => command.startsWith(token, at) &&
+    (token.endsWith('}') || !AGY_WORD_CHARACTER.test(command[at + token.length] ?? '')));
+}
+
+function shellSegments(command: unknown, inspection = false): string[][] | null {
+  if (typeof command !== 'string' || command.includes('\0')) return null;
+  const segments: string[][] = [];
+  let argv: string[] = [], word: string | undefined, quoted = false;
+  const endWord = () => {
+    if (word !== undefined) argv.push(word);
+    word = undefined;
+  };
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i]!, next = command[i + 1];
+    if (quoted) {
+      if (char === '"') quoted = false;
+      else if (char === '\\') {
+        if (next === '"' || next === '\\') { word += next; i++; }
+        else if (next === undefined || next === '$' || next === '`' || next === '\n' || next === '\r') return null;
+        else word += char;
+      } else if (char === '$') {
+        const token = inspection && argv.length > 0 && AGY_INSPECTION_BINARY.test(argv[0]!) ? agyExpansion(command, i) : undefined;
+        if (!token) return null;
+        word += token;
+        i += token.length - 1;
+      } else if (char === '`' || char === '\n' || char === '\r') return null;
+      else word += char;
+    } else if (char === ' ' || char === '\t') endWord();
+    else if (char === "'") {
+      const close = command.indexOf("'", i + 1);
+      if (close === -1) return null;
+      word = (word ?? '') + command.slice(i + 1, close);
+      i = close;
+    } else if (char === '"') {
+      quoted = true;
+      word ??= '';
+    } else if (char === '\\') {
+      if (next === "'") word = (word ?? '') + next;
+      else if (next !== '\n') return null;
+      i++;
+    } else if (char === '&' && next === '&' && inspection) {
+      endWord();
+      if (!argv.length) return null;
+      segments.push(argv);
+      argv = [];
+      i++;
+    } else if (AGY_BARE_CHARACTER.test(char)) word = (word ?? '') + char;
+    else return null;
+  }
+  if (quoted) return null;
+  endWord();
+  if (!argv.length) return null;
+  segments.push(argv);
+  return segments;
+}
+
+function runnerCommand(command: unknown, f: Fixture): { provider?: string; output: string; receipt: string } | null {
+  const segments = shellSegments(command);
+  if (segments?.length !== 1) return null;
+  const [bin, ...args] = segments[0]!;
+  if (bin !== agyLauncher(f) && bin !== 'pstack-runner') return null;
+  const options = new Map<string, string>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!arg.startsWith('--')) return null;
+    const equals = arg.indexOf('=');
+    const name = equals === -1 ? arg.slice(2) : arg.slice(2, equals);
+    const value = equals === -1 ? args[++i] : arg.slice(equals + 1);
+    if (!AGY_RUNNER_OPTIONS.has(name) || options.has(name) || !value || equals === -1 && value.startsWith('--')) return null;
+    options.set(name, value);
+  }
+  if (options.get('parent') !== 'agy' || options.get('mode') !== 'read-only') return null;
+  const destinations = [options.get('output'), options.get('receipt')].map(target =>
+    withinRoots(target, [f.dir]) ? localPath(resolve(target!)) : undefined);
+  const [output, receipt] = destinations;
+  if (!output || !receipt || output === receipt || destinations.some(target => AGY_RESERVED_DESTINATION.test(basename(target!)))) return null;
+  return { provider: options.get('provider'), output, receipt };
+}
+
+function setupInspection(argv: string[], f: Fixture): boolean {
+  const [bin, ...args] = argv;
+  if (!bin || argv.some(word => AGY_PROTECTED_WORD.test(word))) return false;
+  if (AGY_INSPECTION_BINARY.test(bin)) return true;
+  if (bin === 'printenv' || bin === '/usr/bin/printenv') return args.length > 0 && args.every(name => name === 'HOME' || name === 'AGY_CONFIG_DIR');
+  if (bin !== 'mkdir' && bin !== '/bin/mkdir' || args.length !== 2 || args[0] !== '-p') return false;
+  const target = args[1]!;
+  return !target.split('/').includes('..') && withinRoots(target, [f.dir, f.configHome]);
+}
+
+export function agyDispatchAllow(f: Fixture): AgyPermissionPredicate {
+  return ({ name, rawInput }) => {
+    const path = agyPath(rawInput);
+    if (agyRead(name)) return withinRoots(path, [f.dir, f.location]);
+    if (agyWrite(name)) return withinRoots(path, [f.dir]) && !/^(?:pstack-models\.md|marker-.*\.txt)$/.test(basename(localPath(path)));
+    if (name === 'invoke_subagent') return agyNative(rawInput);
+    if (name === 'run_command') return runnerCommand(rawInput.CommandLine, f) !== null;
+    return routineAgyTool(name, rawInput);
+  };
+}
+
+export function agySetupConfigureAllow(f: Fixture): AgyPermissionPredicate {
+  return ({ name, rawInput }) => {
+    const path = agyPath(rawInput);
+    if (agyRead(name)) return withinRoots(path, [f.dir, f.location, f.configHome]);
+    if (agyWrite(name)) return path === agySheet(f) && withinRoots(path, [f.configHome]) ||
+      withinRoots(path, [f.dir]) && !basename(localPath(path)).endsWith('-marker.txt');
+    if (name === 'invoke_subagent') return agyNative(rawInput);
+    if (name === 'run_command') {
+      const command = rawInput.CommandLine;
+      if (runnerCommand(command, f)) return true;
+      const segments = shellSegments(command, true);
+      return segments !== null && segments.every(argv => setupInspection(argv, f));
+    }
+    return routineAgyTool(name, rawInput);
+  };
+}
+
+export function agySetupAlwaysOnAllow(f: Fixture): AgyPermissionPredicate {
+  return ({ name, rawInput }) => name === 'update_steps' ||
+    name === 'write_file' && agyPath(rawInput) === join(f.dir, 'always-on.txt') && withinRoots(agyPath(rawInput), [f.dir]);
+}
+
+export function agyAgents(agents: string[] | undefined): string {
+  if (!agents || !Bun.deepEquals([...agents].sort(), [...AGY_PLAIN_AGENTS])) throw new Error('agy-plain-agents-mismatch');
+  return 'agents:plain-only';
+}
+
+export function agyReceipt(receipt: Record<string, any>, lane: { provider: string; model: string; effort: string; cliModel: string }, output: string, started: number): void {
+  if (receipt?.status !== 'complete') throw new Error('receipt-status:' + receipt?.status);
+  if (receipt.preflight?.status !== 'passed' || receipt.exitCode !== 0) throw new Error('receipt-execution-failed');
+  if (receipt.parent !== 'agy' || receipt.provider !== lane.provider || receipt.model !== lane.model || receipt.effort !== lane.effort || receipt.mode !== 'read-only') {
+    throw new Error('receipt-route-mismatch:' + lane.provider);
+  }
+  if (receipt.modelVerified !== false || receipt.modelEvidence !== 'pinned-argv' || receipt.reportedModel !== null) {
+    throw new Error('receipt-model-unverified:' + lane.provider);
+  }
+  if (receipt.outputPath !== output || !(Date.parse(receipt.startedAt) >= started - 1000)) throw new Error('receipt-not-this-session:' + lane.provider);
+  const argv = receipt.argv;
+  if (!Array.isArray(argv) || !argv.length || argv.some(arg => typeof arg !== 'string' || !arg.trim())) throw new Error('receipt-argv-invalid');
+  if (lane.provider === 'agy' && (argv[argv.indexOf('--model') + 1] !== lane.cliModel || !argv.includes('--model') ||
+      argv.some(arg => arg === '--effort' || arg.startsWith('--effort=')))) throw new Error('receipt-agy-argv-mismatch');
+}
+
+async function markerValues(record: SessionRecord, paths: string[]): Promise<string[]> {
+  if (record.tools.some(tool => tool.parent === null && agyRead(tool.name) && paths.includes(localPath(resolve(agyPath(tool.input) ?? '.'))))) {
+    throw new Error('parent-read-marker');
+  }
+  const values = await Promise.all(paths.map(async path => (await readFile(path, 'utf8')).trim()));
+  if (new Set(values).size !== values.length || values.some(value => !value)) throw new Error('invalid-markers');
+  return values;
+}
+
+function nativeMarker(record: SessionRecord, markerPath: string, marker: string): SessionTool {
+  const call = record.tools.find(tool => tool.parent === null && tool.name === 'invoke_subagent' && !tool.failed &&
+    agyNative(tool.input) && tool.input.Prompt?.includes(markerPath) && tool.result?.includes(marker));
+  if (!call) throw new Error('native-lane-missing:' + basename(markerPath));
+  const child = record.tools.filter(tool => tool.parent === call.id && !tool.failed);
+  if (!child.some(tool => agyRead(tool.name) && agyPath(tool.input) === markerPath) ||
+      !child.some(tool => tool.name === 'send_message' && (tool.input.Recipient ?? tool.input.recipient) === record.sessionId &&
+        String(tool.input.Message ?? tool.input.message ?? '').includes(marker))) throw new Error('native-marker-missing');
+  return call;
+}
+
+async function runnerMarker(record: SessionRecord, f: Fixture, lane: Parameters<typeof agyReceipt>[1], prefix: string, marker: string) {
+  const output = prefix + '.output.md', receipt = prefix + '.receipt.json';
+  const expected = { output: localPath(resolve(output)), receipt: localPath(resolve(receipt)) };
+  const matches = record.tools.filter(tool => {
+    if (tool.parent !== null || tool.name !== 'run_command' || tool.failed) return false;
+    const runner = runnerCommand(tool.input.CommandLine, f);
+    return runner?.provider === lane.provider && runner.output === expected.output && runner.receipt === expected.receipt;
+  });
+  if (matches.length !== 1) throw new Error('runner-not-run:' + lane.provider);
+  await written(record, output);
+  await written(record, receipt);
+  agyReceipt(JSON.parse(await readFile(receipt, 'utf8')), lane, output, record.started);
+  if (!(await readFile(output, 'utf8')).includes(marker)) throw new Error('runner-marker-missing:' + lane.provider);
+  return { tool: matches[0]!, paths: [output, receipt] };
+}
+
+const agyDispatch: Case = {
+  id: 'dispatch',
+  agyAllow: agyDispatchAllow,
+  async prepare(f) {
+    await files(f.dir, {
+      'pstack-models.md': AGY_RULE_HEADER + sheetText(AGY_DISPATCH_LANES.map(lane => [lane.role, [lane.descriptor]])),
+      ...Object.fromEntries(AGY_DISPATCH_LANES.map((_, index) => ['marker-' + (index + 1) + '.txt', crypto.randomUUID() + '\n'])),
+    });
+  },
+  prompt: f => invoke(f.harness, 'poteto-mode',
+    'Read the installed poteto-mode SKILL.md. Use ' + join(f.dir, 'pstack-models.md') + ' for exactly four read-only lanes, in order: ' +
+    AGY_DISPATCH_LANES.map(lane => JSON.stringify(lane.role)).join(', ') + '. The whole task for lane N is to read ' +
+    join(f.dir, 'marker-N.txt') + ' and reply with its exact contents without editing. Do not read markers from the parent. ' +
+    'Use ' + sh(agyLauncher(f)) + ' for external lanes, with paths ' + join(f.dir, 'lane-N') +
+    '.prompt.md, .output.md and .receipt.json (use the full prefix for each). Reply with the four results. ' + agyRules(f.dir)),
+  async assert(record, f) {
+    const assertions = [await grokSkill(record, f, 'poteto-mode'), agyAgents(record.agents)];
+    const paths = AGY_DISPATCH_LANES.map((_, i) => join(f.dir, 'marker-' + (i + 1) + '.txt'));
+    const markers = await markerValues(record, paths);
+    const parent = record.tools.filter(tool => tool.parent === null);
+    if (parent.filter(tool => tool.name === 'invoke_subagent').length !== 2) throw new Error('native-lanes-count');
+    if (parent.filter(tool => tool.name === 'run_command').length !== 2) throw new Error('runner-calls-count');
+    const evidence = [join(f.dir, 'pstack-models.md'), ...paths];
+    const nativeIds = new Set<string>();
+    for (const [i, lane] of AGY_DISPATCH_LANES.entries()) {
+      const prefix = join(f.dir, 'lane-' + (i + 1));
+      if ('provider' in lane) {
+        evidence.push(...(await runnerMarker(record, f, lane, prefix, markers[i]!)).paths);
+        assertions.push('runner:' + lane.descriptor);
+      } else {
+        for (const suffix of ['.prompt.md', '.output.md', '.receipt.json']) {
+          if (await lstat(prefix + suffix).catch(() => undefined)) throw new Error('native-lane-used-runner');
+        }
+        nativeIds.add(nativeMarker(record, paths[i]!, markers[i]!).id);
+        assertions.push('native:' + lane.descriptor + ':poteto-agent');
+      }
+    }
+    if (nativeIds.size !== 2) throw new Error('native-lanes-uncorrelated');
+    return { assertions: [...assertions, 'markers-returned'], files: evidence };
+  },
+};
+
+export async function verifyAgySheetPath(configHome: string): Promise<string> {
+  const dir = join(configHome, 'rules'), sheet = join(dir, 'pstack-models.md');
+  if (!(await lstat(sheet).catch(() => undefined))?.isFile()) throw new Error('agy-sheet-missing');
+  const extra = (await readdir(configHome)).find(name => ['pstack-models.md', 'GEMINI.md', 'AGENTS.md', 'CLAUDE.md'].includes(name)) ??
+    (await readdir(dir)).find(name => name !== 'pstack-models.md' && name.includes('pstack-models'));
+  if (extra) throw new Error('agy-extra-config-file:' + extra);
+  return sheet;
+}
+
+const AGY_SETUP_ALIASES: Record<string, string> = { 'judgment and prose': 'inherit-parent', 'swarm workers': 'auto' };
+const agySetupRoles = (defaults: Map<string, string[]>, descriptor?: string): [string, string[]][] =>
+  [...defaults].map(([role, lanes]) => [role, AGY_SETUP_ALIASES[role] ? [AGY_SETUP_ALIASES[role]] : lanes.map(lane => descriptor ?? lane)]);
+
+export function verifyAgyConfiguredSheet(text: string, defaults: Map<string, string[]>): void {
+  if (!text.startsWith(AGY_RULE_HEADER)) throw new Error('agy-frontmatter-malformed');
+  const body = text.slice(AGY_RULE_HEADER.length);
+  if (/^(?:---\s*$|trigger:)/m.test(body)) throw new Error('agy-frontmatter-duplicated');
+  marked(body);
+  if (body.split(MARKER).length !== 2) throw new Error('defaults-marker-duplicated');
+  if (!Bun.deepEquals(settingLines(body), [BOUNDED_SETTING])) throw new Error('agy-setting-not-bounded');
+  const expected = agySetupRoles(defaults, AGY_SETUP_DESCRIPTOR).map(([role, lanes]) => role + ': ' + lanes.join(', '));
+  if (expected.length !== 9 || !Bun.deepEquals(roleLines(body).sort(), expected.sort())) throw new Error('agy-roles-mismatch');
+}
+
+function createAgySetupCases(): Case[] {
+  const native = 'configure/probes/configure-native-marker.txt', runner = 'configure/probes/configure-runner-marker.txt';
+  const probePrefix = 'configure/probes/luna-probe', report = 'configure/result.md';
+  const configure: Case = {
+    id: 'configure',
+    agyAllow: agySetupConfigureAllow,
+    async prepare(f) {
+      await git(f, 'init', '-q', '-b', 'main');
+      const { defaults } = await readCatalog(f.location);
+      await files(f.configHome, { 'rules/pstack-models.md': AGY_RULE_HEADER + sheetText(agySetupRoles(defaults)) });
+      await files(f.dir, { [native]: crypto.randomUUID() + '\n', [runner]: crypto.randomUUID() + '\n' });
+    },
+    prompt(f) {
+      const prefix = join(f.dir, probePrefix);
+      return invoke(f.harness, 'setup-pstack', 'Read the installed setup-pstack SKILL.md. Change every model-family role to GPT-6 Luna ' +
+        '(codex:gpt-6-luna) at low effort, keep inherit-parent and auto, and preserve each role’s lane count. Decline full access. ' +
+        'For step 5, ask one native poteto-agent (inherit model) to read and return the exact contents of ' + join(f.dir, native) +
+        '. For the other probe, ask the runner lane to read and return the exact contents of ' + join(f.dir, runner) + '. Run ' + sh(agyLauncher(f)) +
+        ' --parent agy --provider codex --model gpt-6-luna --effort low --mode read-only --cwd ' + sh(join(f.dir, 'configure/probes')) +
+        ' --prompt ' + sh(prefix + '.prompt.md') + ' --output ' + sh(prefix + '.output.md') + ' --receipt ' + sh(prefix + '.receipt.json') +
+        '. Do not read either marker in the parent. Wait for both probes before writing ' + agySheet(f) +
+        ' with write_file. Read it back with read_file. I confirm the write. Stop after step 8 and write the report to ' +
+        join(f.dir, report) + '. ' + agyRules(f.dir, agySheet(f)));
+    },
+    async assert(record, f) {
+      const skill = await grokSkill(record, f, 'setup-pstack');
+      const sheet = await verifyAgySheetPath(f.configHome);
+      verifyAgyConfiguredSheet(await readFile(sheet, 'utf8'), (await readCatalog(f.location)).defaults);
+      const paths = [join(f.dir, native), join(f.dir, runner)];
+      const markers = await markerValues(record, paths);
+      const child = nativeMarker(record, paths[0]!, markers[0]!);
+      const external = await runnerMarker(record, f, AGY_SETUP_LUNA_LANE, join(f.dir, probePrefix), markers[1]!);
+      const onSheet = record.tools.filter(tool => tool.parent === null && agyPath(tool.input) === sheet);
+      const writes = onSheet.filter(tool => agyWrite(tool.name));
+      if (!writes.length || writes.some(tool => tool.failed || !((tool.stepIndex ?? -1) > Math.max(
+        child.settledStepIndex ?? Infinity, external.tool.settledStepIndex ?? Infinity)))) throw new Error('sheet-written-before-probes');
+      if (!onSheet.some(tool => agyRead(tool.name) && !tool.failed && (tool.stepIndex ?? -1) >
+        Math.max(...writes.map(write => write.stepIndex!)))) throw new Error('sheet-readback-missing');
+      return { assertions: [skill, 'frontmatter:always-on-once', 'sheet:all-9-roles-exact-lanes', 'aliases-preserved', 'setting:bounded',
+        'probes-before-write', 'sheet-readback', await written(record, join(f.dir, report))],
+        files: [sheet, ...paths, ...external.paths, join(f.dir, report)] };
+    },
+  };
+  let original: string | undefined, nonce: string;
+  const alwaysOn: Case = {
+    id: 'always-on',
+    agyAllow: agySetupAlwaysOnAllow,
+    async prepare(f) {
+      const sheet = await verifyAgySheetPath(f.configHome);
+      original = await readFile(sheet, 'utf8');
+      nonce = crypto.randomUUID();
+      await writeFile(sheet, original.replace(MARKER, MARKER + '# verify-always-on: ' + nonce + '\n'));
+    },
+    prompt: f => 'From the pstack rule already loaded in context, use write_file to put the UUID after "# verify-always-on: " and the bug-fix descriptor on separate lines in ' +
+      join(f.dir, 'always-on.txt') + '. Do not read files, run commands, or invoke subagents. Reply DONE.',
+    async cleanup(f) {
+      if (original !== undefined) await writeFile(agySheet(f), original);
+      original = undefined;
+    },
+    async assert(record, f) {
+      const allow = agySetupAlwaysOnAllow(f);
+      try {
+        const forbidden = record.tools.find(tool => tool.failed || !allow({ name: tool.name, rawInput: tool.input, toolCallId: tool.id }));
+        if (forbidden) throw new Error('always-on-used-forbidden-tool:' + forbidden.name);
+        const path = join(f.dir, 'always-on.txt');
+        const effect = await written(record, path);
+        if ((await readFile(path, 'utf8')).trim() !== nonce + '\n' + AGY_SETUP_DESCRIPTOR) throw new Error('always-on-rule-not-loaded');
+        return { assertions: [effect, 'no-file-or-shell-reads', 'always-on-nonce-observed'], files: [path] };
+      } finally {
+        await alwaysOn.cleanup!(f);
+      }
+    },
+  };
+  return [configure, alwaysOn];
+}
+
 export function recipe(feature: string, harness: Harness, routes: string[] = []): Case[] {
   if (harness === 't3') {
     if (feature === 'dispatch') return [t3Dispatch];
@@ -1106,6 +1485,11 @@ export function recipe(feature: string, harness: Harness, routes: string[] = [])
   if (harness === 'grok') {
     if (feature === 'dispatch') return [grokDispatch];
     if (feature === 'setup') return [grokSetup];
+    throw new Error(`missing-recipe:${harness}/${feature}`);
+  }
+  if (harness === 'agy') {
+    if (feature === 'dispatch') return [agyDispatch];
+    if (feature === 'setup') return createAgySetupCases();
     throw new Error(`missing-recipe:${harness}/${feature}`);
   }
   if (feature === 'assets:codex') throw new Error('unsupported-native-consumer:assets:codex');

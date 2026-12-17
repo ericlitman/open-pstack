@@ -1,6 +1,6 @@
 import { lstat, mkdir, readFile, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
-import { grokHome } from './io.ts';
+import { grokHome, sha256 } from './io.ts';
 
 function codexAuth(): string {
   return resolve(process.env.CODEX_HOME ?? join(process.env.HOME!, '.codex'), 'auth.json');
@@ -84,9 +84,12 @@ export async function restoreSetup(snapshot: SetupSnapshot): Promise<void> {
   }
   for (const { path, bytes, mode, link } of snapshot) {
     if (link !== undefined) continue;
-    await setupFile(path);
-    if (bytes === undefined) await rm(path, { force: true });
-    else await writeFile(path, bytes, { mode });
+    const info = await setupFile(path);
+    if (bytes === undefined) {
+      if (info !== undefined) await rm(path, { force: true });
+    } else if (!info || !(await readFile(path)).equals(bytes)) {
+      await writeFile(path, bytes, { mode });
+    }
   }
   for (const { path, bytes, link, target } of snapshot) {
     if (link !== undefined) {
@@ -97,5 +100,46 @@ export async function restoreSetup(snapshot: SetupSnapshot): Promise<void> {
     if (bytes === undefined ? info !== undefined : !info || !(await readFile(path)).equals(bytes)) {
       throw new Error(`Setup restoration verification failed: ${path}`);
     }
+  }
+}
+
+const PROTECTED_INSTRUCTION_PATHS = [
+  '.claude/CLAUDE.md',
+  '.codex/AGENTS.md',
+  '.gemini/config/GEMINI.md',
+  '.gemini/config/AGENTS.md',
+  '.gemini/config/rules/pstack-models.md',
+] as const;
+
+export interface ProtectedInstructionEntry {
+  path: string;
+  present: boolean;
+  link?: string;
+  target?: string;
+  mode?: number;
+  sha256?: string;
+}
+
+export type ProtectedInstructionSnapshot = ProtectedInstructionEntry[];
+
+async function fingerprintInstruction(path: string): Promise<ProtectedInstructionEntry> {
+  const entry = await lstat(path).catch(() => undefined);
+  if (!entry) return { path, present: false };
+  const link = entry.isSymbolicLink() ? await readlink(path) : undefined;
+  const target = await realpath(path).catch(() => undefined);
+  const targetInfo = target ? await stat(target) : undefined;
+  const mode = targetInfo ? targetInfo.mode & 0o777 : undefined;
+  const digest = target && targetInfo?.isFile() ? sha256(await readFile(target)) : undefined;
+  return { path, present: true, ...(link !== undefined ? { link } : {}), ...(target ? { target } : {}), ...(mode !== undefined ? { mode } : {}), ...(digest ? { sha256: digest } : {}) };
+}
+
+export async function snapshotProtectedInstructions(home = process.env.HOME): Promise<ProtectedInstructionSnapshot> {
+  if (!home || !isAbsolute(home)) throw new Error('Real HOME must be absolute');
+  return Promise.all(PROTECTED_INSTRUCTION_PATHS.map(rel => fingerprintInstruction(join(home, rel))));
+}
+
+export async function verifyProtectedInstructions(snapshot: ProtectedInstructionSnapshot): Promise<void> {
+  for (const expected of snapshot) {
+    if (!Bun.deepEquals(await fingerprintInstruction(expected.path), expected)) throw new Error(`Protected instruction file changed during verification: ${expected.path}`);
   }
 }
