@@ -2034,6 +2034,33 @@ describe("childEnvironment", () => {
       PATH: "/bin",
       GROK_HOME: "/grok",
     });
+    const agyParent = {
+      ...source,
+      ANTIGRAVITY_PLUGIN_CLI_TOKEN: "t",
+      ANTIGRAVITY_CONVERSATION_ID: "c",
+      ANTIGRAVITYX: "kept",
+      AGY_CONFIG_DIR: "/agy/config",
+    };
+    expect(childEnvironment(laneOf({ ...options("claude"), parent: "agy", mode: "read-only" }), agyParent)).toEqual({
+      PATH: "/bin",
+      CODEX_THREAD_ID: "codex",
+      CODEX_CI: "1",
+      CLAUDECODE: "1",
+      CLAUDE_CODE_CHILD_SESSION: "1",
+      KEEP_ME: "yes",
+      ANTIGRAVITYX: "kept",
+      AGY_CONFIG_DIR: "/agy/config",
+    });
+    expect(childEnvironment(laneOf({ ...options("codex"), parent: "agy", mode: "read-only" }), agyParent)).toEqual({
+      PATH: "/bin",
+      CODEX_THREAD_ID: "codex",
+      CODEX_CI: "1",
+      CLAUDECODE: "1",
+      CLAUDE_CODE_CHILD_SESSION: "1",
+      KEEP_ME: "yes",
+      ANTIGRAVITYX: "kept",
+      AGY_CONFIG_DIR: "/agy/config",
+    });
   });
 
   it("passes a Grok lane only allowlisted variables in both modes", () => {
@@ -3211,5 +3238,115 @@ process.exit(130);`);
     const input = cursorOptions("cursor-writer", { mode: "isolated-write" });
     expect(() => laneOf(input)).toThrow("provider cursor does not support isolated-write");
     expect(existsSync(input.receiptPath)).toBe(false);
+  });
+});
+
+describe("Antigravity CLI parent", () => {
+  const PARENT_VARIABLES = {
+    ANTIGRAVITY_PLUGIN_CLI_TOKEN: "plugin-token",
+    ANTIGRAVITY_PERM_GRANTS: "grants",
+    ANTIGRAVITY_SIDECAR_UI_TOKEN: "sidecar-token",
+    ANTIGRAVITY_FUTURE_MARKER: "unknown",
+    AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+    AGY_CONFIG_DIR: "/tmp/agy root/config",
+  };
+  const CAPTURE = (path: string) => `appendFileSync(${JSON.stringify(path)}, JSON.stringify([stage, Object.fromEntries(Object.entries(process.env)
+  .filter(([key]) => /^(ANTIGRAVITY_|AGY_)/.test(key) || key === "HOME").sort(([a], [b]) => a.localeCompare(b)))]) + "\\n");
+`;
+  const MODELS = "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n";
+
+  function captured(path: string): [string, Record<string, string>][] {
+    return readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  }
+
+  function fakeAgy(turn: string, capture: string, models = MODELS): void {
+    writeFileSync(join(bin, "agy"), `#!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const stage = args[0] === "models" ? "preflight" : "model";
+${CAPTURE(capture)}
+if (stage === "preflight") {
+  process.stdout.write(${JSON.stringify(models)});
+  process.exit(0);
+}
+await Bun.stdin.text();
+const result = (body) => console.log(JSON.stringify({ event: "result", result: { conversation_id: "a2", status: "SUCCESS", response: "", ...body } }));
+${turn}
+`);
+    chmodSync(join(bin, "agy"), 0o755);
+  }
+
+  beforeEach(() => {
+    Object.assign(process.env, PARENT_VARIABLES);
+  });
+  afterEach(() => {
+    for (const key of Object.keys(PARENT_VARIABLES)) delete process.env[key];
+  });
+
+  for (const provider of ["claude", "codex"] as const) {
+    it(`strips every ANTIGRAVITY_* variable and keeps AGY_* and HOME for an inherit-policy ${provider} child on preflight and launch`, async () => {
+      const capture = join(scratch, `${provider}-env`);
+      writeFileSync(join(bin, provider), fake.replace("const startedPath =", `${CAPTURE(capture)}const startedPath =`));
+      const input = { ...options(provider, `agy-parent-${provider}`), parent: "agy" };
+      const result = await runLane(laneOf(input));
+      expect(result.exitCode).toBe(0);
+      const kept = {
+        AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+        AGY_CONFIG_DIR: "/tmp/agy root/config",
+        HOME: process.env.HOME!,
+      };
+      expect(captured(capture)).toEqual([["preflight", kept], ["model", kept]]);
+      expect(receipt(input.receiptPath)).toMatchObject({ status: "complete", parent: "agy", provider, model: input.model, effort: input.effort });
+    });
+  }
+
+  it("runs an explicit agy descriptor through the runner with only the allowlist on preflight and launch", async () => {
+    const capture = join(scratch, "agy-env");
+    fakeAgy(`result({ response: "AGY_OK\\n" });`, capture);
+    const input: LaneRequest = { ...options("grok", "agy-parent-agy"), parent: "agy", provider: "agy", model: "gemini-3.8-flash", effort: "high" };
+    const result = await runLane(laneOf(input));
+    expect(result.exitCode).toBe(0);
+    expect(captured(capture)).toEqual([["preflight", { HOME: process.env.HOME! }], ["model", { HOME: process.env.HOME! }]]);
+    const saved = receipt(input.receiptPath);
+    expect(saved).toMatchObject({
+      status: "complete",
+      parent: "agy",
+      provider: "agy",
+      model: "gemini-3.8-flash",
+      effort: "high",
+      mode: "read-only",
+      writerSandbox: null,
+      modelEvidence: "pinned-argv",
+      sessionId: "a2",
+      preflight: { status: "passed", evidence: "model gemini-3.8-flash-high listed" },
+    });
+    expect(saved.argv).toContain("gemini-3.8-flash-high");
+    expect(readFileSync(input.outputPath, "utf8")).toBe("AGY_OK");
+  });
+
+  it("refuses a bounded agy writer from an agy parent before launch", () => {
+    const input: LaneRequest = { ...options("grok", "agy-parent-writer"), parent: "agy", provider: "agy", model: "gemini-3.8-flash", effort: "high", mode: "isolated-write" };
+    expect(() => laneOf(input)).toThrow("provider agy does not support isolated-write");
+    expect(existsSync(input.receiptPath)).toBe(false);
+  });
+
+  it("records an unavailable or denied agy lane once and never falls back to another model", async () => {
+    const unavailableCapture = join(scratch, "agy-unavailable-env");
+    fakeAgy(`result({ response: "UNEXPECTED" });`, unavailableCapture, "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n");
+    const unavailable: LaneRequest = { ...options("grok", "agy-parent-unavailable"), parent: "agy", provider: "agy", model: "gemini-3.8-flash", effort: "high" };
+    const unavailableResult = await runLane(laneOf(unavailable));
+    expect(unavailableResult.exitCode).toBe(69);
+    expect(unavailableResult.receipt).toMatchObject({ status: "unavailable-model", model: "gemini-3.8-flash", preflight: { status: "failed" } });
+    expect(captured(unavailableCapture).map(([stage]) => stage)).toEqual(["preflight"]);
+    expect(existsSync(unavailable.outputPath)).toBe(false);
+
+    const deniedCapture = join(scratch, "agy-denied-env");
+    fakeAgy(`result({ denied_actions: [{ action: "command", display_name: "RunCommand" }] });`, deniedCapture);
+    const denied: LaneRequest = { ...options("grok", "agy-parent-denied"), parent: "agy", provider: "agy", model: "gemini-3.8-flash", effort: "high" };
+    const deniedResult = await runLane(laneOf(denied));
+    expect(deniedResult.exitCode).toBe(70);
+    expect(deniedResult.receipt).toMatchObject({ status: "child-failed", model: "gemini-3.8-flash", error: { message: "agy denied a tool that needed approval" } });
+    expect(captured(deniedCapture).map(([stage]) => stage)).toEqual(["preflight", "model"]);
+    expect(existsSync(denied.outputPath)).toBe(false);
   });
 });
