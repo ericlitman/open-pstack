@@ -4,7 +4,7 @@
 [![Latest release](https://img.shields.io/github/v/release/ericlitman/open-pstack)](https://github.com/ericlitman/open-pstack/releases/latest)
 [![MIT license](https://img.shields.io/github/license/ericlitman/open-pstack)](LICENSE)
 
-**Open Pstack brings [Lauren Tan (@poteto)](https://x.com/poteto)'s [pstack](https://github.com/cursor/plugins/tree/main/pstack) to Claude Code, Codex and Grok, and to T3 Code running Claude Code or Codex.** Its job is to stay as close to her original work as possible while translating the parts that depend on Cursor.
+**Open Pstack brings [Lauren Tan (@poteto)](https://x.com/poteto)'s [pstack](https://github.com/cursor/plugins/tree/main/pstack) to Claude Code, Codex, Grok and the standalone Antigravity CLI (`agy`), and to T3 Code running Claude Code or Codex.** Its job is to stay as close to her original work as possible while translating the parts that depend on Cursor.
 
 Lauren built pstack from the skills she uses to ship code at Cursor. In a [55-minute interview with Denis Labelle](https://x.com/DenisLabelle/status/2091337807939706928), she says that she shipped 1,000 pull requests in one month after steadily improving how her agents work and verify their results.
 
@@ -17,8 +17,8 @@ Open Pstack is an unofficial community project. In Cursor, use [Lauren's origina
 Compared with Lauren's pstack, Open Pstack adds:
 
 - **A model and provider registry.** Models, efforts and providers live in one typed [registry](plugins/pstack/skills/poteto-mode/scripts/runner/registry/). The [model catalog](plugins/pstack/skills/poteto-mode/references/model-catalog.md) and the Claude-native agent files are generated from it, and the skills point at the catalog's role defaults instead of naming models. A new model is one registry entry. A new command-line provider is one adapter module and one line in the provider list. See the [design](docs/plans/2026-10-11-model-provider-registry.md).
-- **One skill tree for Claude Code and Codex.** Both apps read the same skills, and one [reference](plugins/pstack/skills/poteto-mode/references/codex-tools.md) maps how each app starts them. Lauren's pstack does not run in Codex. See [Claude Code, Codex and Grok](#claude-code-codex-and-grok) below.
-- **Models from other providers.** Claude Code and Codex hand work to other providers' models through each provider's own command-line tool, started by one [runner](plugins/pstack/skills/poteto-mode/references/provider-dispatch.md). The runner supports nine providers. Claude, Codex and Grok run lanes that read or write files. Devin, DeepSeek Harness, Antigravity, OpenCode, Amp and Cursor CLI run read-only lanes. The model catalog's [routes table](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes) lists how each one starts. A Grok parent runs `inherit-parent` and `auto` with `spawn_subagent`, and every explicit descriptor, including Grok models, through the runner with `--parent grok`. Each run leaves a receipt with the exact model flags and, where the provider reports it, the model that answered. Every provider except Claude and Codex gets only an allowlisted environment. A Claude lane that writes files runs in Claude Code's Bash sandbox, with writes to the shared Git directory denied. A model that cannot run fails visibly; the runner never switches to a weaker model.
+- **One skill tree for Claude Code, Codex, Grok and Antigravity CLI.** Every harness reads the same skills, and one [reference](plugins/pstack/skills/poteto-mode/references/codex-tools.md) maps how each app starts them. Lauren's pstack does not run in Codex. See [Claude Code, Codex, Grok and Antigravity CLI](#claude-code-codex-grok-and-antigravity-cli) below.
+- **Models from other providers.** Claude Code and Codex hand work to other providers' models through each provider's own command-line tool, started by one [runner](plugins/pstack/skills/poteto-mode/references/provider-dispatch.md). The runner supports ten providers. Claude, Codex and Grok run lanes that read or write files. Devin, DeepSeek Harness, Antigravity, OpenCode, Amp, Cursor CLI and Muse run read-only lanes (and opted-in writers where listed). The model catalog's [routes table](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes) lists how each one starts. A Grok parent runs `inherit-parent` and `auto` with `spawn_subagent`, and every explicit descriptor, including Grok models, through the runner with `--parent grok`. A standalone Antigravity CLI (`agy`) parent runs `inherit-parent` and `auto` with `invoke_subagent`, and every explicit descriptor, including `agy` models, through the runner with `--parent agy`. Each run leaves a receipt with the exact model flags and, where the provider reports it, the model that answered. Every provider except Claude and Codex gets only an allowlisted environment. A Claude lane that writes files runs in Claude Code's Bash sandbox, with writes to the shared Git directory denied. A model that cannot run fails visibly; the runner never switches to a weaker model.
 - **Runs inside T3 Code.** In [T3 Code](plugins/pstack/skills/poteto-mode/references/provider-dispatch.md#t3-host), pstack keeps each role's model and effort. T3 starts each lane whose provider it offers, and the runner starts the rest.
 - **A checked model sheet.** [`setup-pstack`](plugins/pstack/skills/setup-pstack/SKILL.md) records each role as `provider:model@effort`, asks for one effort per model family, and probes each chosen model before it saves anything. A rerun that changes nothing keeps the sheet without asking again.
 - **Three-provider panels.** `arena` and `interrogate` default to one model from each of three providers, as the [role defaults](plugins/pstack/skills/poteto-mode/references/model-catalog.md#role-defaults) list. Lauren's pstack defaults its panels to Claude and Gemini models; Open Pstack keeps three providers ([UPSTREAM.md](UPSTREAM.md)).
@@ -44,7 +44,7 @@ pstack does not ask you to trust an agent on day one. It helps the agent leave e
 
 ## Install
 
-You need a current Claude Code or Codex installation. For the default three-model review, install and authenticate the Claude Code, Codex, and Antigravity (`agy`) command-line tools. [Bun](https://bun.sh) runs the small local tool that starts models outside the app you are using. You can still use the core workflows with fewer models. You need another provider's command-line tool only when your model sheet assigns that provider.
+You need a current Claude Code, Codex, Grok, or Antigravity CLI (`agy`) installation. For the default three-model review, install and authenticate the Claude Code, Codex, and Antigravity (`agy`) command-line tools. [Bun](https://bun.sh) runs the small local tool that starts models outside the app you are using. You can still use the core workflows with fewer models. You need another provider's command-line tool only when your model sheet assigns that provider.
 
 ### Claude Code
 
@@ -80,6 +80,20 @@ enabled = true
 
 Start a new Codex task after installation so it can discover the new skills and setting.
 
+### Antigravity CLI (`agy`)
+
+Clone the repository, validate the plugin, and install the standalone Antigravity plugin from its absolute path:
+
+```shell
+agy plugin validate plugins/pstack
+agy plugin install "$PWD/plugins/pstack"
+agy plugin list --json
+```
+
+Validation reports one expected warning that `hooks/hooks.json` is never loaded. Native `agy` reads only a root `hooks.json`, so the Claude Code and Codex startup hook stays inactive in `agy`.
+
+Start a new `agy` session after installation. Skills load without a `pstack:` prefix (`/setup-pstack`, `/poteto-mode`) unless another plugin collides with the same name. Run `/poteto-mode` by name. Running `pstack-runner` from an `agy` session started with `--sandbox` requires unsandboxed approval or an operator allow rule for `pstack-runner`. Antigravity as a T3 Code parent runtime is tracked separately and is not covered by standalone `agy` support.
+
 ## Get started
 
 Lauren's original setup has two steps. Open Pstack keeps the same flow.
@@ -96,6 +110,12 @@ In Codex, ask:
 
 ```text
 Use pstack:setup-pstack to configure pstack.
+```
+
+In Antigravity CLI, run:
+
+```text
+/setup-pstack
 ```
 
 Setup checks the role assignments, shows how each model will start, and probes each assigned model before saving. The default panels use one model from each of three providers, as the [role defaults](plugins/pstack/skills/poteto-mode/references/model-catalog.md#role-defaults) list. Their Gemini seats write files through Antigravity, which no sandbox confines, so setup asks once whether to allow that with the line `agy writer sandbox: full-access`. The [model catalog](plugins/pstack/skills/poteto-mode/references/model-catalog.md) lists every other choice.
@@ -116,6 +136,12 @@ In Codex:
 
 ```text
 Use pstack:poteto-mode. Add saved filters to search. Keep the design simple, verify it in the real app, and open a pull request.
+```
+
+In Antigravity CLI:
+
+```text
+/poteto-mode Add saved filters to search. Keep the design simple, verify it in the real app, and open a pull request.
 ```
 
 For that feature, poteto-mode should first understand how search works today. It should decide how the data should be represented before writing code, implement the smallest complete version, run the feature the way a user would, review the result, and prepare the pull request.
@@ -142,7 +168,7 @@ That is the main workflow. The other skills are there when poteto-mode needs the
 | `in-your-own-words` | You want the agent to restate your goal and the problem before it starts. |
 | `sharpen` | You want a prompt rewritten deeper, not bigger, before you send it. It returns the rewritten prompt and does not do the task. |
 
-Plugin skills include `pstack:` in their name. In Claude Code, invoke a native skill such as `/pstack:architect`. In Codex, ask for the skill, such as `Use pstack:architect for this design.` See the [technical reference](docs/reference.md) for the full list.
+Claude Code, Codex and Grok use the `pstack:` prefix. Standalone `agy` uses unprefixed names such as `/architect` unless names collide. In Claude Code, invoke a native skill such as `/pstack:architect`. In Codex, ask for the skill, such as `Use pstack:architect for this design.` See the [technical reference](docs/reference.md) for the full list.
 
 ## Models and token use
 
@@ -150,18 +176,19 @@ Some pstack workflows use one model. Skills such as `architect`, `arena`, and `i
 
 `setup-pstack` lets you choose the models, one requested effort per model family you assign, and how many run in parallel. A model from the app you are using runs inside that app. Other models run through their own command-line tools, as the [routes table](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes) shows. Open Pstack does not quietly replace a failed model with a weaker one.
 
-## Claude Code, Codex and Grok
+## Claude Code, Codex, Grok and Antigravity CLI
 
-Both apps read the same pstack skills. Only the way they start those skills and models is different.
+Every harness reads the same pstack skills. Only the way they start those skills and models is different.
 
-| | Claude Code | Codex | Grok |
-| --- | --- | --- | --- |
-| Start poteto-mode | Claude loads a small startup instruction that can route non-trivial work into it. You can also run `/pstack:poteto-mode` yourself. | Ask for `pstack:poteto-mode` by name. Codex does not load the Claude startup instruction. | Run `/pstack:poteto-mode` by name. The Claude startup instruction does not fire in Grok. |
-| Runs inside the app | Claude models stay inside Claude Code. | Codex models, such as Sol, stay inside Codex. | `inherit-parent` and `auto` stay inside Grok. |
-| Other models | Codex, Grok and the other external providers run through their command-line tools ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). | Claude, Grok and the other external providers run through their command-line tools ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). | Every explicit model, including Grok models, runs through its command-line tool ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). |
-| Skills and workflows | Shared with Codex and Grok. | Shared with Claude Code and Grok. | Shared with Claude Code and Codex. |
+| | Claude Code | Codex | Grok | Antigravity CLI (`agy`) |
+| --- | --- | --- | --- | --- |
+| Start poteto-mode | Claude loads a small startup instruction that can route non-trivial work into it. You can also run `/pstack:poteto-mode` yourself. | Codex runs the startup hook after you trust it. You can also ask for `pstack:poteto-mode` by name. | Run `/pstack:poteto-mode` by name. The Claude startup instruction does not fire in Grok. | Run `/poteto-mode` by name. No startup hook runs in `agy`. |
+| Runs inside the app | Claude models stay inside Claude Code. | Codex models, such as Sol, stay inside Codex. | `inherit-parent` and `auto` stay inside Grok. | `inherit-parent` and `auto` stay inside `agy` via `invoke_subagent` (`poteto-agent`). |
+| Other models | Codex, Grok and the other external providers run through their command-line tools ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). | Claude, Grok and the other external providers run through their command-line tools ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). | Every explicit model, including Grok models, runs through its command-line tool ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). | Every explicit model, including `agy` models, runs through its command-line tool with `--parent agy` ([routes](plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes)). |
+| Model sheet | `~/.claude/pstack-models.md` (`@` import in `CLAUDE.md`) | `~/.codex/pstack-models.md` (mirrored in `AGENTS.md`) | `~/.grok/rules/pstack-models.md` | `~/.gemini/config/rules/pstack-models.md` (`trigger: always_on`, no `GEMINI.md` edit) |
+| Skills and workflows | Shared across all four harnesses. | Shared across all four harnesses. | Shared across all four harnesses. | Shared across all four harnesses. |
 
-The other providers take part only through the runner. Open Pstack itself runs inside Claude Code, Codex or Grok. In T3 Code, the app T3 runs loads the skills and the model sheet, and T3 starts each lane whose provider it offers.
+The other providers take part only through the runner. Open Pstack itself runs inside Claude Code, Codex, Grok or standalone Antigravity CLI. In T3 Code, the app T3 runs (Claude Code or Codex) loads the skills and the model sheet, and T3 starts each lane whose provider it offers.
 
 ## Learn from the original
 
@@ -187,7 +214,7 @@ In this repository, “upstream” means Lauren's original pstack. Open Pstack d
 
 Fixes for Claude Code or Codex and help bringing over new pstack releases are welcome. Search [GitHub Issues](https://github.com/ericlitman/open-pstack/issues) before opening a new issue. For larger behavior changes, explain why the change belongs in Open Pstack instead of Lauren's original project.
 
-Read [UPSTREAM.md](UPSTREAM.md) before changing content brought over from Lauren's pstack. Pull requests must keep one shared skill tree for Claude Code, Codex, Grok and T3 Code and pass the repository's tests, type checks, plugin validation, and static checks.
+Read [UPSTREAM.md](UPSTREAM.md) before changing content brought over from Lauren's pstack. Pull requests must keep one shared skill tree for Claude Code, Codex, Grok, Antigravity CLI and T3 Code and pass the repository's tests, type checks, plugin validation, and static checks.
 
 ## License
 

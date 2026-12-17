@@ -37,12 +37,13 @@ verof() { { grep -m1 '"version"' "$1" || true; } | sed -E 's/.*"version"[[:space
 vc="$(verof "$repo/plugins/pstack/.claude-plugin/plugin.json")"
 vx="$(verof "$repo/plugins/pstack/.codex-plugin/plugin.json")"
 vg="$(verof "$repo/plugins/pstack/.grok-plugin/plugin.json")"
+va="$(verof "$repo/plugins/pstack/.antigravity-plugin/plugin.json")"
 vm="$(verof "$repo/.claude-plugin/marketplace.json")"
 vu="$(sed -n 's/| open-pstack version | `\([^`]*\)` |/\1/p' "$repo/UPSTREAM.md")"
-if [ -n "$vc" ] && [ "$vc" = "$vx" ] && [ "$vc" = "$vg" ] && [ "$vc" = "$vm" ] && [ "$vc" = "$vu" ]; then
-  note "ok: open-pstack version matches across UPSTREAM.md and the 4 manifests ($vc)"
+if [ -n "$vc" ] && [ "$vc" = "$vx" ] && [ "$vc" = "$vg" ] && [ "$vc" = "$va" ] && [ "$vc" = "$vm" ] && [ "$vc" = "$vu" ]; then
+  note "ok: open-pstack version matches across UPSTREAM.md and the 5 manifests ($vc)"
 else
-  note "FAIL: open-pstack version differs: upstream=$vu claude-plugin=$vc codex-plugin=$vx grok-plugin=$vg marketplace=$vm"
+  note "FAIL: open-pstack version differs: upstream=$vu claude-plugin=$vc codex-plugin=$vx grok-plugin=$vg antigravity-plugin=$va marketplace=$vm"
   fail=1
 fi
 
@@ -89,22 +90,28 @@ for source in "$setup" "$config_mapping"; do
 done
 grep -Fq 'require an explicit source choice before normalization or probing' "$setup" || config_home_bad="${config_home_bad}setup does not require explicit source selection before normalization or probing"$'\n'
 grep -Fq '[harness config-home rule](../poteto-mode/references/codex-tools.md#harness-config-homes)' "$setup" || config_home_bad="${config_home_bad}setup does not reference the canonical config-home rule"$'\n'
-for expression in '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"' '"${CODEX_HOME:-$HOME/.codex}"'; do
+for expression in '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"' '"${CODEX_HOME:-$HOME/.codex}"' '"${AGY_CONFIG_DIR:-$HOME/.gemini/config}"'; do
   grep -Fxq "$expression" "$config_mapping" || config_home_bad="${config_home_bad}mapping lacks quoted nonempty/default resolution: $expression"$'\n'
 done
+grep -Fq '<config-home>/rules/pstack-models.md' "$config_mapping" || config_home_bad="${config_home_bad}mapping lacks Antigravity rules sheet path"$'\n'
+grep -Fq 'trigger: always_on' "$config_mapping" || config_home_bad="${config_home_bad}mapping lacks Antigravity always_on frontmatter"$'\n'
+grep -Fq '### 11. Offer a formal verification skill' "$setup" || config_home_bad="${config_home_bad}setup lost step 11 formal verification offer"$'\n'
 for target in pstack-models.md CLAUDE.md AGENTS.md; do
   grep -Fq "<config-home>/$target" "$setup" || config_home_bad="${config_home_bad}setup does not resolve $target through config-home"$'\n'
 done
 if ! (
-  unset CLAUDE_CONFIG_DIR CODEX_HOME
+  unset CLAUDE_CONFIG_DIR CODEX_HOME AGY_CONFIG_DIR
   [ "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" = "$HOME/.claude" ] &&
-  [ "${CODEX_HOME:-$HOME/.codex}" = "$HOME/.codex" ] || exit 1
-  CLAUDE_CONFIG_DIR="" CODEX_HOME=""
+  [ "${CODEX_HOME:-$HOME/.codex}" = "$HOME/.codex" ] &&
+  [ "${AGY_CONFIG_DIR:-$HOME/.gemini/config}" = "$HOME/.gemini/config" ] || exit 1
+  CLAUDE_CONFIG_DIR="" CODEX_HOME="" AGY_CONFIG_DIR=""
   [ "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" = "$HOME/.claude" ] &&
-  [ "${CODEX_HOME:-$HOME/.codex}" = "$HOME/.codex" ] || exit 1
-  CLAUDE_CONFIG_DIR="/tmp/pstack claude # config" CODEX_HOME="/tmp/pstack codex # config"
+  [ "${CODEX_HOME:-$HOME/.codex}" = "$HOME/.codex" ] &&
+  [ "${AGY_CONFIG_DIR:-$HOME/.gemini/config}" = "$HOME/.gemini/config" ] || exit 1
+  CLAUDE_CONFIG_DIR="/tmp/pstack claude # config" CODEX_HOME="/tmp/pstack codex # config" AGY_CONFIG_DIR="/tmp/pstack agy # config"
   [ "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" = "/tmp/pstack claude # config" ] &&
-  [ "${CODEX_HOME:-$HOME/.codex}" = "/tmp/pstack codex # config" ]
+  [ "${CODEX_HOME:-$HOME/.codex}" = "/tmp/pstack codex # config" ] &&
+  [ "${AGY_CONFIG_DIR:-$HOME/.gemini/config}" = "/tmp/pstack agy # config" ]
 ); then
   config_home_bad="${config_home_bad}unset, empty, or space-containing resolution changed"$'\n'
 fi
@@ -133,6 +140,56 @@ if [ -n "$poteto_preload_bad" ]; then
   fail=1
 else
   note "ok: Claude poteto-agent preloads poteto-mode"
+fi
+
+agy_pkg_bad=""
+if [ -e "$plugin/hooks.json" ] || [ -L "$plugin/hooks.json" ]; then
+  agy_pkg_bad="${agy_pkg_bad}unexpected root hooks.json present"$'\n'
+fi
+if [ ! -f "$plugin/hooks/hooks.json" ] || [ -L "$plugin/hooks/hooks.json" ]; then
+  agy_pkg_bad="${agy_pkg_bad}missing regular hooks/hooks.json"$'\n'
+fi
+if ! bun -e '
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+const plugin = process.argv[1]!;
+for (const rel of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {
+  const manifest = JSON.parse(await Bun.file(join(plugin, rel)).text());
+  if (manifest.hooks !== undefined) {
+    console.error(`${rel} declares hooks ${JSON.stringify(manifest.hooks)}; omit hooks for default discovery`);
+    process.exit(1);
+  }
+}
+const sharedAgents = readdirSync(join(plugin, "agents")).filter((name) => name.endsWith(".md")).sort();
+if (JSON.stringify(sharedAgents) !== JSON.stringify(["comment-sicko.md", "poteto-agent.md"])) {
+  console.error(`agents/ must contain only the two shared agents, found: ${sharedAgents.join(", ")}`);
+  process.exit(1);
+}
+const skills = readdirSync(join(plugin, "skills")).sort();
+for (const name of skills) {
+  const path = join(plugin, "skills", name, "SKILL.md");
+  const raw = await Bun.file(path).bytes();
+  const text = new TextDecoder().decode(raw);
+  const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text);
+  if (!match) {
+    console.error(`malformed YAML frontmatter in ${path}`);
+    process.exit(1);
+  }
+  const bodyBytes = raw.length - new TextEncoder().encode(match[0]).length;
+  if (bodyBytes >= 24000) {
+    console.error(`${path} body is ${bodyBytes} bytes (>= 24000 agy limit)`);
+    process.exit(1);
+  }
+}
+' "$plugin" 2>&1; then
+  agy_pkg_bad="${agy_pkg_bad}Antigravity packaging or SKILL.md 24000-byte invariant failed"$'\n'
+fi
+if [ -n "$agy_pkg_bad" ]; then
+  note "FAIL: Antigravity plugin packaging invariants:"
+  note "$agy_pkg_bad"
+  fail=1
+else
+  note "ok: Antigravity packaging invariants (no root hooks.json, default Claude and Codex hooks, 2 shared agents, all SKILL.md bodies < 24000 bytes)"
 fi
 
 canon="$plugin/skills/poteto-mode/references/bugbot-triage.md"
