@@ -6,13 +6,13 @@ Installed setup invocation, harness-to-provider mapping, generated routing/model
 
 ## How to get to it (user POV)
 
-Invoke `/pstack:setup-pstack` in Claude or `$setup-pstack` in Codex. The installed instructions are the authority for setup inputs.
+Invoke `/pstack:setup-pstack` in Claude or Grok, `$setup-pstack` in Codex, or `/setup-pstack` in Antigravity CLI (`agy`). The installed instructions are the authority for setup inputs.
 
 ## Driving it with verify-open-pstack
 
-For setup only, snapshot the operator's real `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/pstack-models.md` and `CLAUDE.md` before invocation, preserving exact bytes and whether each file existed. Exercise every changed setup branch with explicit model/provider inputs. Retain the native transcript and generated configuration privately, then invoke a consuming installed skill to observe the configured route.
+For Claude, Codex, and Grok setup, snapshot the operator's real `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/pstack-models.md` and `CLAUDE.md` before invocation, preserving exact bytes and whether each file existed. Exercise every changed setup branch with explicit model/provider inputs. Retain the native transcript and generated configuration privately, then invoke a consuming installed skill to observe the configured route.
 
-Restore both files byte for byte afterwards, including restoring original absence, on success or failure. Verify restoration before any evidence comment or status publication. Restoration failure stops the run and publishes nothing. Retain snapshot and restoration results in the private mode-0700 evidence root through merge.
+Restore changed files byte for byte afterwards, including restoring original absence, on success or failure, while skipping writes to unchanged regular targets so shared symlink targets preserve their inode and timestamps. Verify restoration before any evidence comment or status publication. Restoration failure stops the run and publishes nothing. Retain snapshot and restoration results in the private mode-0700 evidence root through merge. For `agy:setup`, `configure` checks both probes settle before the write to `<home>/install/.gemini/config/rules/pstack-models.md` and that the parent reads the result back. `always-on` checks that a fresh session can report a temporary comment and descriptor from the rule with file reads and shell access disabled. Cleanup removes the comment from the run-owned sheet. The operator instruction checks follow the [isolation contract](isolation.md#setup-boundary).
 
 ## Gotchas
 

@@ -23,6 +23,8 @@ const T3_PATHS = [
   '.claude/skills/verify-open-pstack/scripts/harness.ts', '.claude/skills/verify-open-pstack/scripts/doctor.ts',
 ];
 const GROK_FEATURES = ['grok:dispatch', 'grok:setup'] as const;
+const AGY_FEATURES = ['agy:dispatch', 'agy:setup'] as const;
+const PARENT_HARNESS_FEATURES = [...GROK_FEATURES, ...AGY_FEATURES] as const;
 const WATCH_PR_PATHS = /^plugins\/pstack\/skills\/poteto-mode\/scripts\/(?:bootstrap\.ts|watch-pr\/.+|package\.json|bun\.lock)$/;
 
 export const VERSION_MANIFESTS: Readonly<Record<string, Harness>> = {
@@ -34,7 +36,7 @@ export function classify(files: ChangedFile[], registry: Registry): Selection {
   const versionOnly = new Set(files.filter(f => f.versionOnly && !f.previous_filename).map(f => f.filename));
   const skills = new Set<string>(), features = new Set<string>();
   const both = (...names: string[]): void => names.forEach(f => HARNESSES.forEach(h => features.add(`${h}:${f}`)));
-  const grok = (): void => GROK_FEATURES.forEach(f => features.add(f));
+  const parentHarnesses = (): void => PARENT_HARNESS_FEATURES.forEach(f => features.add(f));
   for (const path of paths) {
     if (!path || path.startsWith('/') || path.split('/').includes('..')) throw new Error(`Unsafe path: ${path}`);
     if (versionOnly.has(path) && Object.hasOwn(VERSION_MANIFESTS, path)) { features.add(`${VERSION_MANIFESTS[path]}:hook:startup`); continue; }
@@ -47,24 +49,24 @@ export function classify(files: ChangedFile[], registry: Registry): Selection {
     const sharedRecipe = path === '.claude/skills/verify-open-pstack/features/recipes.ts';
     if (sharedRecipe) both('catalog', 'writers', ...WRITER_PROVIDERS.map(provider => `writers:${provider}`), 'shipped-tools:watch-pr');
     const catalog = registry.catalog.some(p => matches(path, p));
-    if (catalog) { both('catalog', 'setup', 'runner'); grok(); covered = true; }
+    if (catalog) { both('catalog', 'setup', 'runner'); parentHarnesses(); covered = true; }
     if (sharedRecipe || (!catalog && registry.shared.some(p => matches(path, p)))) {
       registry.skills.forEach(s => skills.add(s));
       both('setup', 'runner', 'shipped-tools', 'hook:startup');
       features.add('claude:agent-preload:poteto-agent');
-      grok(); covered = true;
+      parentHarnesses(); covered = true;
     }
     for (const [key, feature] of [['setup', 'setup'], ['runner', 'runner'], ['tools', 'shipped-tools'], ['project', 'project-skill']] as const) {
-      if (registry[key].some(p => matches(path, p))) { both(feature === 'shipped-tools' && WATCH_PR_PATHS.test(path) ? 'shipped-tools:watch-pr' : feature); grok(); covered = true; }
+      if (registry[key].some(p => matches(path, p))) { both(feature === 'shipped-tools' && WATCH_PR_PATHS.test(path) ? 'shipped-tools:watch-pr' : feature); parentHarnesses(); covered = true; }
     }
-    if (/^plugins\/pstack\/skills\/poteto-mode\/scripts\/resolve-codex-transcript(?:\.ts)?$/.test(path)) { skills.add('reflect'); grok(); covered = true; }
+    if (/^plugins\/pstack\/skills\/poteto-mode\/scripts\/resolve-codex-transcript(?:\.ts)?$/.test(path)) { skills.add('reflect'); parentHarnesses(); covered = true; }
     const provider = /^plugins\/pstack\/skills\/poteto-mode\/scripts\/runner\/providers\/(?:fixtures\/)?([a-z]+)?/.exec(path);
     if (provider) both((WRITER_PROVIDERS as readonly string[]).includes(provider[1] ?? '') ? `writers:${provider[1]}` : 'writers');
     const skill = /^plugins\/pstack\/skills\/([^/]+)\/(.+)$/.exec(path);
     if (!catalog && skill && registry.skills.includes(skill[1]!)) {
       const leaf = skill[2]!;
       if (leaf === 'SKILL.md' || leaf.startsWith('references/') || leaf.startsWith('playbooks/')) {
-        skills.add(skill[1]!); grok(); covered = true;
+        skills.add(skill[1]!); parentHarnesses(); covered = true;
       }
       if (skill[1] === 'poteto-mode' && leaf === 'SKILL.md') features.add('claude:agent-preload:poteto-agent');
     }

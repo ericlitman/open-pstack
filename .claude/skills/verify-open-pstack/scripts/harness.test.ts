@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { cp, lstat, mkdtemp, mkdir, readFile, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdtemp, mkdir, readFile, readlink, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import registryData from '../features/registry.json';
 import { doctor } from './doctor.ts';
 import { linkCodexAuth } from './isolation.ts';
 import { codexInstallation, launch, MacDriver, parseSession, t3Settings, verifyCodexEnabled } from './harness.ts';
@@ -267,6 +268,162 @@ describe('isolated harness boundaries', () => {
       expect(await readFile(join(config, 'pstack-models.md'))).toEqual(original);
       await expect(stat(join(config, 'CLAUDE.md'))).rejects.toThrow('ENOENT');
     } else await expect(stat(join(config, 'pstack-models.md'))).rejects.toThrow('ENOENT');
+  });
+  test('prepare installs agy in isolated HOME=<home>/install without touching operator ~/.gemini', async () => {
+    const root = await fixture(), repository = join(root, 'repository'), operatorHome = join(root, 'operator-home');
+    await loginFixture(root);
+    await mkdir(join(repository, 'plugins/pstack/.antigravity-plugin'), { recursive: true });
+    await writeFile(join(repository, 'plugins/pstack/.antigravity-plugin/plugin.json'), JSON.stringify({ name: 'pstack', version: '1.22.0' }));
+    await mkdir(join(repository, '.claude/skills/verify-open-pstack'), { recursive: true });
+    await writeFile(join(repository, '.claude/skills/verify-open-pstack/SKILL.md'), 'pinned project skill');
+    await mkdir(join(repository, '.agents/skills'), { recursive: true });
+    await symlink('../../.claude/skills/verify-open-pstack', join(repository, '.agents/skills/verify-open-pstack'));
+    await command(['git', 'init', repository], { env: gitEnv });
+    await command(['git', 'add', '.'], { cwd: repository, env: gitEnv });
+    await command(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', 'fixture'], { cwd: repository, env: gitEnv });
+    const sha = (await command(['git', 'rev-parse', 'HEAD'], { cwd: repository, env: gitEnv })).trim();
+    await mkdir(operatorHome, { mode: 0o700 });
+
+    const agyHomes: string[] = [];
+    const run: Command = async (args, options = {}) => {
+      if (args[0] === 'git') {
+        const local = [...args];
+        if (args[1] === 'clone') local[local.length - 2] = repository;
+        return command(local, options);
+      }
+      if (args[0] === 'agy') {
+        agyHomes.push(options.env?.HOME ?? '');
+        expect(options.env?.AGY_CONFIG_DIR).toBeUndefined();
+        if (args[1] === '--version') return '1.5.30\n';
+        const installedPath = join(options.env!.HOME!, '.gemini/config/plugins/pstack');
+        if (args[1] === 'plugin' && args[2] === 'install') {
+          await mkdir(join(installedPath, '..'), { recursive: true });
+          await cp(args[3]!, installedPath, { recursive: true });
+          return 'installed\n';
+        }
+        if (args[1] === 'plugin' && args[2] === 'list') {
+          return JSON.stringify([{
+            name: 'pstack',
+            enabled: true,
+            version: '1.22.0',
+            source: 'antigravity',
+            path: installedPath,
+            skills: registryData.skills,
+            agents: ['comment-sicko', 'poteto-agent'],
+          }]);
+        }
+      }
+      throw new Error(`Unexpected command: ${args.join(' ')}`);
+    };
+
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+    process.env.HOME = operatorHome;
+    process.env.USER = 'operator-user';
+    process.env.LOGNAME = 'operator-login';
+    const driver = new MacDriver(run);
+    try {
+      const receipt = newReceipt(111, sha, sha, false, root);
+      receipt.runFeatures = ['agy:dispatch'];
+      const installs = await driver.prepare(receipt);
+      expect(installs).toHaveLength(1);
+      expect(installs[0]).toMatchObject({
+        harness: 'agy',
+        cliVersion: '1.5.30',
+        pluginVersion: '1.22.0',
+        location: join(root, 'state/agy/install/.gemini/config/plugins/pstack'),
+      });
+      expect(agyHomes).toEqual([
+        join(root, 'state/agy/install'),
+        join(root, 'state/agy/install'),
+        join(root, 'state/agy/install'),
+      ]);
+      await expect(stat(join(operatorHome, '.gemini'))).rejects.toThrow('ENOENT');
+    } finally {
+      await driver.cleanup();
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+  test.each(['ok', 'protected-instruction'] as const)('agy setup interruption leaves operator files untouched and latches host drift mode=%s to forbid publication', async (mode) => {
+    const root = await fixture(), home = join(root, 'state/agy'), workspace = join(home, 'workspace');
+    const realRepo = resolve(import.meta.dir, '../../../..');
+    process.env.HOME = root;
+    const sharedGuidance = join(root, 'global.md');
+    await writeFile(sharedGuidance, 'immutable guidance\n', { mode: 0o600 });
+    const oldDate = new Date('2022-01-01T00:00:00.000Z');
+    await utimes(sharedGuidance, oldDate, oldDate);
+    for (const dir of ['.claude', '.codex', '.gemini/config']) await mkdir(join(root, dir), { recursive: true });
+    await symlink(sharedGuidance, join(root, '.claude/CLAUDE.md'));
+    await symlink(sharedGuidance, join(root, '.codex/AGENTS.md'));
+    await symlink(sharedGuidance, join(root, '.gemini/config/GEMINI.md'));
+    const beforeGuidance = await lstat(sharedGuidance);
+
+    for (const path of ['plugins/pstack/skills/poteto-mode/references', '.claude/skills/verify-open-pstack', '.agents/skills']) {
+      await mkdir(join(workspace, path), { recursive: true });
+    }
+    await symlink('../../.claude/skills/verify-open-pstack', join(workspace, '.agents/skills/verify-open-pstack'));
+    await cp(join(realRepo, 'plugins/pstack/skills/poteto-mode/references/model-catalog.md'), join(workspace, 'plugins/pstack/skills/poteto-mode/references/model-catalog.md'));
+    const installedLocation = join(home, 'install/.gemini/config/plugins/pstack');
+    await mkdir(join(installedLocation, '..'), { recursive: true, mode: 0o700 });
+    await cp(join(workspace, 'plugins/pstack'), installedLocation, { recursive: true });
+
+    const agyConfig = join(home, 'install/.gemini/config');
+    const installation: Installation = {
+      harness: 'agy',
+      home,
+      location: installedLocation,
+      sha: 'a'.repeat(40),
+      cliVersion: '1.5.30',
+      pluginVersion: '1.22.0',
+      treeHash: await treeHash(installedLocation),
+      sourceHash: await sourceDigest(workspace),
+    };
+
+    const driver = new MacDriver(command, undefined, [], async (options) => {
+      await writeFile(options.transcript, '');
+      const sheet = join(agyConfig, 'rules/pstack-models.md');
+      await writeFile(sheet, 'mutated during agy setup\n');
+      if (mode === 'protected-instruction') await writeFile(join(root, '.gemini/config/AGENTS.md'), 'unauthorized host write\n');
+      throw new Error('interrupted agy setup');
+    }, async () => {});
+
+    const comments: string[] = [], statuses: string[] = [];
+    const sha = 'a'.repeat(40), base = 'b'.repeat(40);
+    await expect(verify({
+      pr: 111,
+      selfTest: false,
+      features: ['agy:setup'],
+      root,
+      publisherRevision: 'c'.repeat(40),
+      persist: async () => {},
+      registry: { skills: [], shared: [], catalog: [], assets: [], setup: ['plugins/pstack/skills/setup-pstack/SKILL.md'], runner: [], tools: [], project: [], nonRuntime: [] },
+      github: {
+        async pull() { return { number: 111, head: { sha }, base: { sha: base }, state: 'open', headRepo: REPO }; },
+        async files() { return [{ filename: 'plugins/pstack/skills/setup-pstack/SKILL.md' }]; },
+        async comment(_pr, body) { comments.push(body); return `https://github.com/${REPO}/pull/111#issuecomment-1`; },
+        async status(_sha, state) { statuses.push(state); },
+      },
+      driver: {
+        preflight: async () => {},
+        prepare: async () => [installation],
+        exercise: r => driver.exercise(r),
+        cleanup: () => driver.cleanup(),
+      },
+    })).rejects.toThrow(mode === 'ok' ? 'interrupted agy setup' : 'Protected instruction file changed');
+
+    const afterGuidance = await lstat(sharedGuidance);
+    expect(afterGuidance.ino).toBe(beforeGuidance.ino);
+    expect(afterGuidance.mtimeMs).toBe(beforeGuidance.mtimeMs);
+
+    if (mode === 'ok') {
+      expect(await readFile(join(agyConfig, 'rules/pstack-models.md'), 'utf8')).toBe('mutated during agy setup\n');
+      expect(statuses).toEqual(['failure']);
+    } else {
+      expect(comments).toEqual([]);
+      expect(statuses).toEqual([]);
+      await rm(join(root, '.gemini/config/AGENTS.md'), { force: true });
+      await expect(driver.cleanup()).rejects.toThrow('Setup restoration failed; publication forbidden');
+    }
   });
   test('Codex exact installed tree and enabled listing are required', async () => {
     const root = await fixture(), plugin = join(root, 'config/plugins/pstack');
