@@ -1,6 +1,6 @@
 ---
 name: verify-open-pstack
-description: Verify an Open Pstack PR's exact candidate head in native Claude Code, Codex, T3 Code and Grok sessions, judge them with machine-checked assertions, and publish the exact-SHA live gate.
+description: Verify an Open Pstack PR's exact candidate head in native Claude Code, Codex, T3 Code, Grok and Antigravity CLI (agy) sessions, judge them with machine-checked assertions, and publish the exact-SHA live gate.
 ---
 
 # Verify Open Pstack
@@ -37,7 +37,7 @@ The publisher revision is recorded separately from the candidate SHA and must eq
 
 ## Doctor
 
-The parent doctor checks Bun, git, both native harness CLIs, required capabilities, and each harness's login state: `claude auth status` must print `"loggedIn": true`, and `codex login status` must exit 0 with a probe `CODEX_HOME` whose `auth.json` links to the operator's file. It reads only what the CLIs print and never reads or copies credential files or Keychain items. `verify.sh run` performs these checks for the required harnesses before any install or GitHub write. A failed check exits nonzero with the fix on stderr and publishes nothing. There are no credential-source flags. Candidate-mode doctor checks only candidate-safe capabilities, not logins or publisher authentication. Capability checks do not prove installation or live behavior; missing requirements fail closed.
+The parent doctor checks Bun, git, both native harness CLIs, required capabilities, and each harness's login state: `claude auth status` must print `"loggedIn": true`, and `codex login status` must exit 0 with a probe `CODEX_HOME` whose `auth.json` links to the operator's file. When an `agy:` feature is named, it checks `agy --version`, `agy acp --help`, and `agy plugin --help` under an isolated `HOME` and runs an isolated `agy acp` `initialize` + `session/new` probe rather than inferring login from CLI exit status. It reads only what the CLIs print and never reads or copies credential files or Keychain items. `verify.sh run` performs these checks for the required harnesses before any install or GitHub write. A failed check exits nonzero with the fix on stderr and publishes nothing. There are no credential-source flags. Candidate-mode doctor checks only candidate-safe capabilities, not logins or publisher authentication. Capability checks do not prove installation or live behavior; missing requirements fail closed.
 
 Candidates retain real `HOME`, `USER`, and `LOGNAME`. Claude uses normal operator config/login. Codex uses a run-owned `CODEX_HOME` with `auth.json` symlinked to the operator's `${CODEX_HOME:-$HOME/.codex}/auth.json`, resolving the daily home before overriding the environment. If that source file is absent, stop with a plain message that this tool needs file-based Codex auth; do not start login. Refresh writes through the symlink to the single existing login file.
 
@@ -55,11 +55,13 @@ Claude runs with normal operator config/login and session-only `claude --plugin-
 
 `grok:` features run through the Grok transport in `features/grok.md`: one `grok agent --no-leader --plugin-dir <exact-head checkout>/plugins/pstack --model grok-4.7 --reasoning-effort low stdio` process per case, driven over ACP, with permission requests answered from the recipe tools and the rest refused. Before the prompt, `_x.ai/plugins/list` must show the candidate as the only loaded `pstack`, by path and tree hash. Classification never adds `grok` on its own and self-test does not reach it; the doctor checks the Grok binary, its agent flags and the `grok models` login line only when a `grok:` feature is named.
 
+`agy:` features run through the Antigravity CLI transport in `features/agy.md` (`scripts/agy.ts`): `prepare()` installs the candidate into an isolated `HOME=<home>/install` (`agy plugin install` and `agy plugin list --json`) without touching `~/.gemini`, and each case runs one detached `agy acp --gemini-dir <home>/install/.gemini --app-data-dir antigravity-cli --stdio` process with real `HOME` (macOS Keychain auth), run-owned `AGY_CONFIG_DIR=<home>/install/.gemini/config`, stripped `ANTIGRAVITY_*` and daily `AGY_CONFIG_DIR`, and per-case recipe-scoped permission predicates. Classification never adds `agy` on its own and self-test does not reach it.
+
 Candidate commands and provider descendants use the recorded native-login arrangement, never GitHub publisher credentials. No extra login, implicit timeout, or weaker-model fallback is permitted. If Claude's plugin flags fail to exclude installed pstack or Codex replaces the auth symlink instead of writing through it, stop and reopen the design.
 
 For every named feature, exercise its native surface and retain real native tool calls and concrete fixture effects. Asset consumers come from the pinned plugin manifests; the current `plugins/pstack/assets/logo.png` is consumed by the Codex manifest only and therefore requires the Codex installed surface, not an invented Claude asset exercise. The session recorder streams each session's stdout and stderr to private files under `sessions/<harness>/<feature>/` in the run root and keeps them on any exit. For Codex it also copies the session's rollout from the run-owned home, because only the rollout records which `SKILL.md` each skill mention resolved to. A nonzero session exit fails the case. The trusted parent then parses the native stream and evaluates the case's assertions on the native skill load, the commands that ran, and files the session wrote in its fixture, and copies those files next to the stream. A model's claim that something passed never counts, and neither do direct CLI tests.
 
-For setup only, snapshot real `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/pstack-models.md` and `CLAUDE.md`, and `${GROK_HOME:-$HOME/.grok}/rules/pstack-models.md`, including original absence, before exercise. Restore exact bytes or absence afterwards on success or failure and verify restoration before any publication. Restoration failure stops the run and publishes nothing.
+For Claude, Codex, and Grok setup only, snapshot real `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/pstack-models.md` and `CLAUDE.md`, and `${GROK_HOME:-$HOME/.grok}/rules/pstack-models.md`, including original absence, before exercise. Restore exact bytes or absence afterwards on success or failure (skipping writes on unchanged regular targets so symlinked guidance files keep their inode and timestamps) and verify restoration before any publication. `agy:setup` writes only under the isolated `<home>/install/.gemini/config/rules/pstack-models.md` and never enters `snapshotSetup()`, while read-only fingerprints guard `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/config/GEMINI.md`, `~/.gemini/config/AGENTS.md`, and `~/.gemini/config/rules/pstack-models.md` through `cleanup()`. Restoration or guard failure stops the run and publishes nothing.
 
 For `project-skill`, invoke `/verify-open-pstack` in Claude and `$verify-open-pstack` in Codex from the candidate checkout. Ask the discovered pinned skill to run `verify.sh doctor --candidate --output <fresh-run-owned-directory>`. Assert the skill load, the doctor command, and the canonical-path doctor output; forbid recursive verification or publication. This does not replace required plugin exercises.
 
@@ -87,11 +89,14 @@ Each headless session exits on its own. Verify any setup restoration before publ
 Read receipts as data, never shell input. Do not put credentials in prompts or public artifacts.
 
 ## Scripts
+- scripts/agy.test.ts
+- scripts/agy.ts
 - scripts/catalog.test.ts
 - scripts/cli.test.ts
 - scripts/cli.ts
 - scripts/core.test.ts
 - scripts/core.ts
+- scripts/doctor.test.ts
 - scripts/doctor.ts
 - scripts/github.ts
 - scripts/grok.test.ts
@@ -105,7 +110,9 @@ Read receipts as data, never shell input. Do not put credentials in prompts or p
 - scripts/provenance.test.ts
 - scripts/provenance.ts
 - scripts/reflect.test.ts
+- scripts/runner.test.ts
 - scripts/skill-invocation.test.ts
+- scripts/t3.test.ts
 - scripts/types.ts
 - scripts/verify.sh
 - scripts/verify.test.ts

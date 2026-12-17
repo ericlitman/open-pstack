@@ -92,3 +92,9 @@ test('--wide takes one publishable, nonblank reason and only for run', () => {
   expect(() => parse([...run, '--wide'])).toThrow('Missing value: --wide');
   expect(() => parse(['doctor', '--output', '/fresh/probe', '--wide', 'reason'])).toThrow('Unknown option: --wide');
 });
+test('accepts agy:dispatch and agy:setup features and rejects duplicates or unknown harnesses', () => {
+  expect(parse(['run', '--pr', '7', '--feature', 'agy:dispatch', '--feature', 'agy:setup', '--output', '/fresh/run']))
+    .toMatchObject({ features: ['agy:dispatch', 'agy:setup'] });
+  expect(() => parse(['run', '--pr', '7', '--feature', 'agy:dispatch', '--feature', 'agy:dispatch', '--output', '/fresh/run'])).toThrow('distinct HARNESS:FEATURE');
+  expect(() => parse(['run', '--pr', '7', '--feature', 'cursor:dispatch', '--output', '/fresh/run'])).toThrow('distinct HARNESS:FEATURE');
+});

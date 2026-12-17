@@ -13,6 +13,9 @@ import {
 } from "./registry/index.ts";
 import {
   CATALOG_PATH,
+  CLAUDE_AGENTS_DIR,
+  CLAUDE_MANIFEST_PATH,
+  claudeManifestAgents,
   driftMessage,
   driftReport,
   GROK_AGENTS_DIR,
@@ -155,14 +158,17 @@ describe("registry data", () => {
     const routes = renderCatalog(REGISTRY).content.split("\n## Routes\n")[1]!.split("\n## ")[0]!;
     for (const adapter of REGISTRY.adapters) {
       const cells = routes.split("\n").find((line) => line.startsWith(`| ${adapter.id} |`))!.split(" | ");
-      expect(cells.slice(1, 4)).toEqual([
+      expect(cells.slice(1, 5)).toEqual([
         adapter.id === "claude" ? "native `Agent`" : "external runner",
         adapter.id === "codex" ? "native `spawn_agent`" : "external runner",
         adapter.id === "grok"
           ? "explicit descriptor: external runner; `inherit-parent`, `auto`: native `spawn_subagent`"
           : "external runner",
+        adapter.id === "agy"
+          ? "explicit descriptor: external runner; `inherit-parent`, `auto`: native `invoke_subagent`"
+          : "external runner",
       ]);
-      expect(routes).toContain("| Provider | Claude Code parent | Codex parent | Grok parent |");
+      expect(routes).toContain("| Provider | Claude Code parent | Codex parent | Grok parent | Antigravity CLI parent |");
     }
   });
 });
@@ -172,10 +178,19 @@ describe("generated files", () => {
   afterEach(() => {
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   });
+  const MANIFEST = { name: "pstack", version: "9.9.9", keywords: ["a", "b"] };
   function root(): string {
     const path = mkdtempSync(join(tmpdir(), "pstack-render-"));
     roots.push(path);
+    mkdirSync(join(path, ".claude-plugin"));
+    writeFileSync(join(path, CLAUDE_MANIFEST_PATH), `${JSON.stringify(MANIFEST, null, 2)}\n`);
+    mkdirSync(join(path, "agents"));
+    writeFileSync(join(path, "agents/poteto-agent.md"), "poteto-agent source\n");
+    writeFileSync(join(path, "agents/comment-sicko.md"), "comment-sicko source\n");
     return path;
+  }
+  function manifest(dir: string): Record<string, unknown> {
+    return JSON.parse(readFileSync(join(dir, CLAUDE_MANIFEST_PATH), "utf8"));
   }
   function files(dir: string): Record<string, string> {
     return Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -206,9 +221,12 @@ describe("generated files", () => {
     const [agent] = renderNativeAgents(REGISTRY);
     writeFileSync(join(dir, CATALOG_PATH), "hand edit\n", { flag: "a" });
     rmSync(join(dir, agent!.path));
+    rmSync(join(dir, GROK_AGENTS_DIR), { recursive: true });
     for (const name of ["pstack-retired-max.md", "poteto-agent.md", "comment-sicko.md"]) {
       writeFileSync(join(dir, "agents", name), `${name}\n`);
     }
+    writeFileSync(join(dir, CLAUDE_AGENTS_DIR, "pstack-retired-low.md"), "retired\n");
+    writeFileSync(join(dir, CLAUDE_AGENTS_DIR, "notes.md"), "manual\n");
 
     mkdirSync(join(dir, GROK_AGENTS_DIR));
     writeFileSync(join(dir, GROK_AGENTS_DIR, "pstack-opus-low.md"), "lane\n");
@@ -219,6 +237,7 @@ describe("generated files", () => {
       `missing ${GROK_AGENTS_DIR}/poteto-agent.md`,
       `missing ${GROK_AGENTS_DIR}/comment-sicko.md`,
       "stray agents/pstack-retired-max.md",
+      `stray ${CLAUDE_AGENTS_DIR}/pstack-retired-low.md`,
       `stray ${GROK_AGENTS_DIR}/pstack-opus-low.md`,
     ]);
     expect(driftMessage(driftReport(REGISTRY, dir))).toContain(WRITE_COMMAND);
@@ -230,7 +249,65 @@ describe("generated files", () => {
     expect(readFileSync(join(dir, "agents/comment-sicko.md"), "utf8")).toBe("comment-sicko.md\n");
     expect(readdirSync(join(dir, GROK_AGENTS_DIR)).sort()).toEqual(["comment-sicko.md", "poteto-agent.md"]);
     expect(readFileSync(join(dir, GROK_AGENTS_DIR, "poteto-agent.md"), "utf8")).toBe("poteto-agent.md\n");
+    expect(readFileSync(join(dir, CLAUDE_AGENTS_DIR, "notes.md"), "utf8")).toBe("manual\n");
     expect(main([], dir)).toBe(64);
+  });
+
+  it("list both shared agents then every Claude lane in registry order, all relative to the plugin root", () => {
+    const agents = claudeManifestAgents(REGISTRY);
+    expect(agents.slice(0, 2)).toEqual(["./agents/poteto-agent.md", "./agents/comment-sicko.md"]);
+    expect(agents.slice(2)).toEqual(renderNativeAgents(REGISTRY).map((file) => `./${file.path}`));
+    expect(agents).toHaveLength(27);
+    expect(new Set(agents).size).toBe(agents.length);
+    expect(agents.slice(2).every((path) => path.startsWith(`./${CLAUDE_AGENTS_DIR}/pstack-`))).toBe(true);
+    expect(manifest(PLUGIN_ROOT).agents).toEqual(agents);
+    expect(readdirSync(join(PLUGIN_ROOT, "agents")).sort()).toEqual(["comment-sicko.md", "poteto-agent.md"]);
+  });
+
+  it("project only the manifest's agents key, keep every other key, and end with one LF", () => {
+    const dir = root();
+    writeGenerated(REGISTRY, dir);
+    const written = readFileSync(join(dir, CLAUDE_MANIFEST_PATH), "utf8");
+    expect(written).toBe(`${JSON.stringify({ ...MANIFEST, agents: claudeManifestAgents(REGISTRY) }, null, 2)}\n`);
+    expect(written.endsWith("}\n")).toBe(true);
+    expect(readFileSync(join(dir, "agents/poteto-agent.md"), "utf8")).toBe("poteto-agent source\n");
+    expect(readFileSync(join(dir, GROK_AGENTS_DIR, "comment-sicko.md"), "utf8")).toBe("comment-sicko source\n");
+    writeGenerated(REGISTRY, dir);
+    expect(readFileSync(join(dir, CLAUDE_MANIFEST_PATH), "utf8")).toBe(written);
+  });
+
+  it("report a missing, stale, reordered or duplicated agents array as drift, and --write repairs it", () => {
+    const agents = claudeManifestAgents(REGISTRY);
+    const variants: Record<string, unknown>[] = [
+      { ...MANIFEST },
+      { ...MANIFEST, agents: agents.slice(1) },
+      { ...MANIFEST, agents: [agents[1], agents[0], ...agents.slice(2)] },
+      { ...MANIFEST, agents: [...agents, agents[2]] },
+      { ...MANIFEST, agents: agents.map((path) => path.replace(`./${CLAUDE_AGENTS_DIR}/`, "./agents/")) },
+    ];
+    for (const variant of variants) {
+      const dir = root();
+      writeGenerated(REGISTRY, dir);
+      writeFileSync(join(dir, CLAUDE_MANIFEST_PATH), `${JSON.stringify(variant, null, 2)}\n`);
+      expect(driftReport(REGISTRY, dir)).toEqual([`stale ${CLAUDE_MANIFEST_PATH}`]);
+      expect(main(["--check"], dir)).toBe(1);
+      expect(main(["--write"], dir)).toBe(0);
+      expect(driftReport(REGISTRY, dir)).toEqual([]);
+      expect(manifest(dir)).toEqual({ ...MANIFEST, agents });
+    }
+  });
+
+  it("fail without writing when the source manifest is missing or malformed", () => {
+    for (const content of [null, "{", "[]", "null"]) {
+      const dir = root();
+      if (content === null) rmSync(join(dir, CLAUDE_MANIFEST_PATH));
+      else writeFileSync(join(dir, CLAUDE_MANIFEST_PATH), content);
+      expect(() => driftReport(REGISTRY, dir)).toThrow(content === null ? "missing source manifest" : "malformed source manifest");
+      expect(() => writeGenerated(REGISTRY, dir)).toThrow("source manifest");
+      expect(main(["--check"], dir)).toBe(1);
+      expect(main(["--write"], dir)).toBe(1);
+      expect(readdirSync(dir).sort()).toEqual(content === null ? [".claude-plugin", "agents"] : [".claude-plugin", "agents"]);
+    }
   });
 });
 
@@ -250,7 +327,8 @@ describe("hand-written dispatch and setup rules", () => {
     expect(native).toContain("`pstack-<family>-<effort>`");
     expect(native).toContain("`spawn_subagent`");
     expect(native).toContain("A headless Grok parent uses auto mode");
-    expect(dispatch).toContain("--parent <claude|codex|grok>");
+    expect(native).toContain("`invoke_subagent` with `TypeName: poteto-agent`");
+    expect(dispatch).toContain("--parent <claude|codex|grok|agy>");
   });
 
   it("normalizes rolling-alias pins and keeps predecessors before any runtime route", () => {
@@ -606,7 +684,7 @@ describe("resolveLane", () => {
     expect(() => resolveLane(request({ parent: "claude" })))
       .toThrow("provider claude is native to parent claude; use the parent subagent primitive");
     expect(() => resolveLane(request({ provider: "kiro" }))).toThrow("provider must be one of: claude, codex, grok, devin, opencode, dsh, amp, agy, cursor, muse");
-    expect(() => resolveLane(request({ parent: "kiro" }))).toThrow("parent must be one of: claude, codex, grok");
+    expect(() => resolveLane(request({ parent: "kiro" }))).toThrow("parent must be one of: claude, codex, grok, agy");
     expect(() => resolveLane(request({ mode: "full" }))).toThrow("mode must be one of: read-only, isolated-write");
     expect(() => resolveLane(request({ model: " " }))).toThrow("model is required");
   });

@@ -2,7 +2,7 @@
 
 This page contains the full skill, dependency, runtime, and porting reference. For the plain-English introduction and quick start, see the [main README](../README.md).
 
-[Poteto](https://x.com/poteto)'s [pstack](https://github.com/cursor/plugins/tree/main/pstack), adapted to run in Claude Code, Codex, T3 Code and Grok without Cursor. One shared skill tree serves all four harnesses, and in T3 Code the Claude Code or Codex runtime loads it; lanes on other providers' models, including Grok and seven more providers, run through the bundled runner. Version 1.22.0 is synced to Cursor pstack v0.15.50 at `43fc4fd50d73f4f32cca95cf8563a4c7b24b80c9`. See [UPSTREAM.md](../UPSTREAM.md) for the exact sync contract.
+[Poteto](https://x.com/poteto)'s [pstack](https://github.com/cursor/plugins/tree/main/pstack), adapted to run in Claude Code, Codex, T3 Code, Grok and standalone Antigravity CLI (`agy`) without Cursor. One shared skill tree serves every harness, and in T3 Code the Claude Code or Codex runtime loads it; lanes on other providers' models run through the bundled runner. Version 1.22.0 is synced to Cursor pstack v0.15.50 at `43fc4fd50d73f4f32cca95cf8563a4c7b24b80c9`. See [UPSTREAM.md](../UPSTREAM.md) for the exact sync contract.
 
 Original by Lauren Tan. This distribution builds on Michael Denyer's [pstack-claude](https://github.com/michael-denyer/pstack-claude) port and retains its history and MIT attribution. It imports seven MIT-licensed skills from [cursor-team-kit](https://github.com/cursor/plugins/tree/main/cursor-team-kit): `deslop`, `thermo-nuclear-code-quality-review`, `make-pr-easy-to-review`, `fix-ci`, `fix-merge-conflicts`, `get-pr-comments`, `what-did-i-get-done`.
 
@@ -50,6 +50,20 @@ for s in plugins/pstack/skills/*/; do ln -s "$PWD/$s" ~/.agents/skills/"$(basena
 
 The marketplace install is the normal user path. Direct links are only for testing a checkout before publishing it. Remove the linked skill directories when the test is over.
 
+### Antigravity CLI (`agy`)
+
+The plugin ships a native manifest at `plugins/pstack/.antigravity-plugin/plugin.json`. Validate and install from a local checkout:
+
+```shell
+agy plugin validate plugins/pstack
+agy plugin install "$PWD/plugins/pstack"
+agy plugin list --json
+```
+
+Validation reports one expected warning that `hooks/hooks.json` is never loaded. Native `agy` reads only a root `hooks.json`, so the Claude Code and Codex startup hook stays inactive in `agy`.
+
+Start a new `agy` session after installation. If an earlier install came through Claude import staging (which wrote a root `hooks.json` that `agy` cannot parse), uninstall and reinstall from the native manifest. Antigravity as a T3 Code parent runtime is outside standalone `agy` support.
+
 ## Layout
 
 ```text
@@ -57,14 +71,16 @@ The marketplace install is the normal user path. Direct links are only for testi
 ├── .claude-plugin/marketplace.json   # Claude Code marketplace manifest (repo root)
 ├── .agents/plugins/marketplace.json  # Codex marketplace manifest (repo root)
 ├── plugins/pstack/                   # the plugin itself
-│   ├── .claude-plugin/plugin.json    # Claude Code manifest
+│   ├── .claude-plugin/plugin.json    # Claude Code manifest (explicit 27-agent list)
 │   ├── .codex-plugin/plugin.json     # Codex manifest (skills: ./skills/)
 │   ├── .grok-plugin/plugin.json      # Grok manifest (skills: ./skills/, agents: ./grok-agents/)
-│   ├── skills/                       # 65 skills shared by Claude Code and Codex
+│   ├── .antigravity-plugin/plugin.json # Antigravity CLI manifest (auto-discovers skills/ and agents/)
+│   ├── skills/                       # 66 skills shared across Claude Code, Codex, Grok and Antigravity CLI
 │   │   ├── poteto-mode/references/{codex-tools,provider-dispatch}.md  # tool + provider routing
 │   │   └── poteto-mode/scripts/      # bun/bash/node tooling: watch-pr, runner, resolve-codex-transcript, worktree-audit.sh
-│   ├── hooks/                        # SessionStart auto-fire: injects the poteto-mode mandate (Claude Code only)
-│   ├── agents/                       # Claude subagents, including a native lane for each Claude family at each selectable effort
+│   ├── hooks/                        # hooks.json SessionStart auto-fire (Claude Code and trusted Codex hooks)
+│   ├── agents/                       # shared model-free agents: poteto-agent and comment-sicko
+│   ├── claude-agents/                # generated Claude native lanes (pstack-<family>-<effort>.md)
 │   └── grok-agents/                  # generated copies of poteto-agent and comment-sicko, the only agents Grok offers
 ├── tests/skill-collision-repro.sh    # native-skill package invariants and Claude invocation checks
 ├── LICENSE                           # pstack upstream MIT
@@ -87,7 +103,7 @@ The Codex build shares one `skills/` tree with the Claude Code build. Nothing is
 - **Package surface.** The native `skills/` tree is the only workflow source. The plugin ships no `commands/` layer and does not link prompts into `~/.codex/prompts/`. Codex would migrate such files into duplicate source-command skills while loading the native skill tree. The 24 `principle-*` leaves declare `user-invocable: false`. Claude keeps them out of its user picker; Codex 0.149.0 currently shows them despite that metadata ([#8](https://github.com/ericlitman/open-pstack/issues/8)).
 - **Tool and built-in mapping.** Claude tool names and built-in skills resolve through [`codex-tools.md`](../plugins/pstack/skills/poteto-mode/references/codex-tools.md). Model execution resolves separately through [`provider-dispatch.md`](../plugins/pstack/skills/poteto-mode/references/provider-dispatch.md), so Codex models stay native while other providers run through the external runner.
 - **Subagents.** The `Agent` tool maps to Codex `spawn_agent` / `wait_agent`. Enable `multi_agent_v2` as shown above and check that the current tool surface exposes `spawn_agent`. Parallel fan-out is multiple `spawn_agent` calls in one turn. If the native Codex lane is unavailable, record that lane as a dropout; the configured external lanes still run, and no provider is silently substituted. There is no `poteto-agent` subagent type on Codex; route ad-hoc subagents by dispatching a `spawn_agent` told to read `poteto-mode` first.
-- **Auto-fire.** The `hooks/` SessionStart injection is Claude Code-only; Codex has no plugin hook runtime. Enter `pstack:poteto-mode` by name, or add a standing instruction to `~/.codex/AGENTS.md` if you want the same always-on routing.
+- **Auto-fire.** Claude Code runs the `hooks/hooks.json` SessionStart hook. Codex runs it after you trust the plugin hook. You can also ask for `pstack:poteto-mode` by name.
 - **Models.** `/setup-pstack` writes provider-qualified descriptors and asks one requested effort per assigned family (`low`, `medium`, `high`, `xhigh`, `max`, and `ultra` where the model's CLI lists it, today Sol, Astra and Terra). The first-run sheet is the model catalog's [role defaults](../plugins/pstack/skills/poteto-mode/references/model-catalog.md#role-defaults) Its panels run one model from each of three providers, and every other catalog family and an exact Opus pin stay selectable. Fable, Opus and Sonnet use Claude's rolling aliases; a registered exact pin keeps its own model. Runtime dispatch normalizes older versioned descriptors in memory, so an installed sheet stops pinning immediately. A setup rerun persists that migration while keeping each role's family and effort. In Codex, Codex families such as Sol use native `spawn_agent`; every other provider uses the deterministic external runner. In Claude Code, Claude families use native agents; every other provider uses the runner. In Grok, `inherit-parent` and `auto` use `spawn_subagent`; every explicit descriptor, including Grok's, uses the runner with `--parent grok`. A Codex writer that the runner launches stays in Codex's `workspace-write` sandbox unless the sheet opts in with the line `codex writer sandbox: full-access`, which setup asks about once. Full access lets the writer launch a browser and write dot-folders such as `.agents/`, and removes every sandbox limit. A provider whose writes no sandbox confines, such as Antigravity, OpenCode, Cursor or Muse, writes only when the sheet holds `<provider> writer sandbox: full-access`, which setup asks about when a writer role uses that provider. The default `arena runners` and `interrogate reviewers` give Gemini on Antigravity a writer seat, so a first run on the standalone route asks about `agy writer sandbox`. Without `full-access`, that seat is a named dropout. Children never detect the parent or reroute themselves. The `bug-fix`, `perf-issue`, and `hillclimb` roles stay on Sol instead of upstream's Opus default.
 
 Verified in fresh installed Claude Code and Codex sessions: the user-facing skills are discovered and namespaced under `pstack`; both parents fan out the configured panel through the documented native/external route table, retain long-running handles without a default timeout, and cross-judge only after every candidate is terminal. The `principle-*` leaves remain available for `poteto-mode` to read by path. Claude honors their `user-invocable: false` metadata; Codex 0.149.0 does not ([#8](https://github.com/ericlitman/open-pstack/issues/8)).
@@ -100,6 +116,16 @@ Grok is a parent harness. It shares the same `skills/` tree and reads `plugins/p
 - **Tool mapping.** [`codex-tools.md`](../plugins/pstack/skills/poteto-mode/references/codex-tools.md) has a Grok column and a Waits on Grok section.
 - **Auto-fire.** pstack's SessionStart hook does not fire in Grok, whose session sources are `new` and `load`. Run `/pstack:poteto-mode` by name, as on Codex.
 - **Models.** `inherit-parent` and `auto` use `spawn_subagent` with `pstack:poteto-agent`. A Grok `[subagents.models]`, role or persona override for that agent type changes that lane's model, and the parent records it. Every explicit descriptor, including every `grok:*` descriptor, uses the runner with `--parent grok`, whose receipt proves the served model. `/setup-pstack` writes the sheet to `${GROK_HOME:-$HOME/.grok}/rules/pstack-models.md`, which Grok loads as a home rule with no include line. That sheet takes precedence over model text Grok imports from Claude instructions, and a malformed sheet is a visible stop.
+
+## Running on Antigravity CLI
+
+Standalone Antigravity CLI (`agy`) is a parent harness. It shares the same `skills/` tree and reads `plugins/pstack/.antigravity-plugin/plugin.json`.
+
+- **Agents.** `agy` loads `plugins/pstack/agents/` directly, which holds only `poteto-agent` and `comment-sicko`. The generated Claude lane agents live in `plugins/pstack/claude-agents/` (referenced explicitly by `.claude-plugin/plugin.json`), so `agy` never loads Claude model-tier agents. Both shared agents register as plain `poteto-agent` and `comment-sicko` unless a name collision forces a namespace.
+- **Tool mapping.** [`codex-tools.md`](../plugins/pstack/skills/poteto-mode/references/codex-tools.md) has an Antigravity CLI column, an Antigravity CLI home and sheet section, and a Waits on Antigravity section.
+- **Auto-fire.** No startup hook runs in `agy`. Run `/poteto-mode` and `/setup-pstack` by name.
+- **Models and sheet.** `inherit-parent` and `auto` call `invoke_subagent` with `TypeName: poteto-agent` and inherited model tier. Every explicit descriptor, including every `agy:*` descriptor, runs through `pstack-runner --parent agy`, which strips every `ANTIGRAVITY_*` parent variable from child processes. `/setup-pstack` writes `<config-home>/rules/pstack-models.md` (`"${AGY_CONFIG_DIR:-$HOME/.gemini/config}"`) prefixed with `trigger: always_on` frontmatter so `agy` auto-loads it in every new session without editing `GEMINI.md` or `AGENTS.md`. Running `pstack-runner` from a sandboxed `agy` parent requires `BypassSandbox: true` or an operator allow rule for `pstack-runner`. Setting `AGY_CONFIG_DIR` alone does not relocate `agy`. A nonempty value must match `<root>/config` for the running CLI’s `--gemini-dir <root>`.
+- **T3 exclusion.** T3 Code's Antigravity parent runtime (per-instance config homes and OAuth) is separate from standalone `agy` and remains unchanged.
 
 ## Dependencies
 
@@ -124,7 +150,7 @@ Not declared as deps, but referenced in skill bodies:
 - **Bash on Windows** — the SessionStart hook runs through `hooks/run-hook.cmd`, which looks for Git for Windows' `bash.exe` in its standard system-wide and per-user locations, then for a `bash` on `PATH` (MSYS2, Cygwin). Without one, the hook exits 0 and skips the pstack startup context, as the superpowers wrapper it comes from does. Install [Git for Windows](https://git-scm.com/download/win) to get the context. In Codex, the hook starts `C:\Windows\System32\cmd.exe` by full path, because one command must work in both PowerShell and cmd. A Windows installed outside `C:\Windows` does not run the hook.
 - **macOS, Linux or WSL2 for Claude writer lanes** — Claude Code's sandbox does not run on native Windows, so a Claude writer lane needs one of these hosts.
 - **Lean `v4.34.1`** — `statechart` checks a Lean 4 proof only with `lean` and `lake` at `v4.34.1`, found through `LEAN_SYSROOT`, `PATH`, or a pinned mise `http:lean` install. Any other version exits 2.
-- **Provider CLIs** — the external runner uses the assigned subscribed CLI directly, one per provider in the [model catalog's route table](../plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes). Install and authenticate only the providers present in your model sheet. Some providers run read-only lanes only. The catalog notes for OpenCode, Amp, Cursor, Devin, agy and dsh say what repository and host configuration their CLIs load into a lane. A Claude or Codex provider on its own parent stays native, and the runner refuses that call. A Grok parent may run a Grok provider through the runner.
+- **Provider CLIs** — the external runner uses the assigned subscribed CLI directly, one per provider in the [model catalog's route table](../plugins/pstack/skills/poteto-mode/references/model-catalog.md#routes). Install and authenticate only the providers present in your model sheet. Some providers run read-only lanes only. The catalog notes for OpenCode, Amp, Cursor, Devin, agy and dsh say what repository and host configuration their CLIs load into a lane. A Claude or Codex provider on its own parent stays native, and the runner refuses that call. A Grok parent may run a Grok provider through the runner, and an Antigravity CLI parent may run an `agy` provider through it.
 - **`jq` and `rg` (ripgrep)** — only for `scripts/worktree-audit.sh` (the Worktree cleanup playbook). Without them the audit still runs but blanks its PR and LAST_CHAT columns, so it warns on stderr rather than returning a table that looks complete.
 
 No third-party plugins. The harsher-critique escape hatch lives in the bundled `thermo-nuclear-code-quality-review` skill (imported from cursor-team-kit), not in an external plugin.
