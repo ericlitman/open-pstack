@@ -2,11 +2,12 @@ import { Database } from 'bun:sqlite';
 import { copyFile, mkdir, open, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { CLAUDE_TOOLS, recipe, type Fixture } from '../features/recipes.ts';
+import { agyInstallation, agyLoginProbe, agySession, parseAgy, type AgyProbe } from './agy.ts';
 import { requiredFeatures, requiredHarnesses } from './core.ts';
-import { command, grokHome, isolatedEnv, retainedFile, save, session, sha256, treeHash, type Command, type Session } from './io.ts';
+import { agyEnv, agyInstallEnv, command, grokHome, isolatedEnv, retainedFile, save, session, sha256, treeHash, type Command, type Session } from './io.ts';
 import { doctor, t3Binary } from './doctor.ts';
 import { grokSession, parseGrok } from './grok.ts';
-import { assertCodexAuth, linkCodexAuth, linkMuseConfig, removeCodexHome, restoreSetup, snapshotSetup, type SetupSnapshot } from './isolation.ts';
+import { assertCodexAuth, linkCodexAuth, linkMuseConfig, removeCodexHome, restoreSetup, snapshotProtectedInstructions, snapshotSetup, verifyProtectedInstructions, type ProtectedInstructionSnapshot, type SetupSnapshot } from './isolation.ts';
 import { sourceDigest, sourceHash } from './provenance.ts';
 import { publishable } from './verify.ts';
 import { REPO, type Driver, type Harness, type Installation, type Observation, type Receipt, type SessionRecord } from './types.ts';
@@ -18,7 +19,7 @@ export function t3Settings(location: string, instances: Record<string, unknown>)
     config: { launchArgs: `--plugin-dir '${location}' --settings '{"enabledPlugins":{"pstack@open-pstack":false}}'` } } } };
 }
 const setupFeature = (feature: string): boolean => feature === 'setup' || feature === 'skill-invocation:setup-pstack';
-export function launch(harness: Exclude<Harness, 't3' | 'grok'>, workspace: string, options: { cwd: string; addDirs: string[]; codexSandbox?: 'danger-full-access'; claudePermission?: 'bypassPermissions' }): string[] {
+export function launch(harness: Exclude<Harness, 't3' | 'grok' | 'agy'>, workspace: string, options: { cwd: string; addDirs: string[]; codexSandbox?: 'danger-full-access'; claudePermission?: 'bypassPermissions' }): string[] {
   const addDirs = options.addDirs.flatMap(dir => ['--add-dir', dir]);
   return harness === 'claude'
     ? ['claude', '-p', '--input-format', 'stream-json', '--replay-user-messages', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
@@ -88,19 +89,46 @@ export function verifyCodexEnabled(output: string): void {
 export class MacDriver implements Driver {
   private codexHomes: string[] = [];
   private setup?: SetupSnapshot;
+  private protectedInstructions?: ProtectedInstructionSnapshot;
   private restorationFailed = false;
-  constructor(private run: Command = command, private record: Session = session, private routes: string[] = []) {}
+  constructor(
+    private run: Command = command,
+    private record: Session = session,
+    private routes: string[] = [],
+    private agyRecord: typeof agySession = agySession,
+    private agyProbe: AgyProbe = agyLoginProbe,
+  ) {}
   async cleanup(): Promise<void> {
-    if (this.setup) await restoreSetup(this.setup);
+    let codexError: unknown;
+    if (this.setup) {
+      try { await restoreSetup(this.setup); this.setup = undefined; }
+      catch (error) { this.restorationFailed = true; throw error; }
+    }
+    try {
+      while (this.codexHomes.length > 0) {
+        await removeCodexHome(this.codexHomes[0]!);
+        this.codexHomes.shift();
+      }
+    } catch (error) {
+      codexError = error;
+    }
+    if (this.protectedInstructions) {
+      try {
+        await verifyProtectedInstructions(this.protectedInstructions);
+        if (!this.restorationFailed && !codexError) this.protectedInstructions = undefined;
+      } catch (error) {
+        this.restorationFailed = true;
+        throw error;
+      }
+    }
+    if (codexError) throw codexError;
     if (this.restorationFailed) throw new Error('Setup restoration failed; publication forbidden');
-    for (const home of this.codexHomes) await removeCodexHome(home);
-    this.codexHomes = [];
   }
   private candidate(home: string): Command {
     return (args, options = {}) => this.run(args, { ...options, env: isolatedEnv(home) });
   }
   async preflight(receipt: Receipt): Promise<void> {
-    await doctor(receipt.artifactRoot, this.run, process.platform, false, requiredHarnesses(receipt));
+    await doctor(receipt.artifactRoot, this.run, process.platform, false, requiredHarnesses(receipt), this.agyProbe);
   }
   async prepare(receipt: Receipt): Promise<Installation[]> {
     const root = receipt.artifactRoot;
@@ -138,11 +166,22 @@ export class MacDriver implements Driver {
         const listed = await candidateRun(['codex', 'plugin', 'list', '--marketplace', 'open-pstack', '--json'], { env, cwd: home });
         verifyCodexEnabled(listed);
         await save(join(root, 'codex-plugins.json'), JSON.parse(listed));
+      } else if (harness === 'agy') {
+        const installHome = join(home, 'install');
+        for (const dir of ['tmp', '.config/gh', '.cache']) await mkdir(join(installHome, dir), { recursive: true, mode: 0o700 });
+        const installEnv = agyInstallEnv(installHome);
+        await this.run(['agy', 'plugin', 'install', candidate], { env: installEnv, cwd: installHome });
+        const listed = await this.run(['agy', 'plugin', 'list', '--json'], { env: installEnv, cwd: installHome });
+        await save(join(root, 'agy-plugins.json'), JSON.parse(listed));
+        const candidateManifest = JSON.parse(await readFile(join(candidate, '.antigravity-plugin/plugin.json'), 'utf8'));
+        location = (await agyInstallation(listed, installHome, candidateManifest.version, expected)).location;
       }
-      const manifest = JSON.parse(await readFile(join(location, { codex: '.codex-plugin', grok: '.grok-plugin', claude: '.claude-plugin', t3: '.claude-plugin' }[harness], 'plugin.json'), 'utf8'));
+      const manifest = JSON.parse(await readFile(join(location, { codex: '.codex-plugin', grok: '.grok-plugin', agy: '.antigravity-plugin', claude: '.claude-plugin', t3: '.claude-plugin' }[harness], 'plugin.json'), 'utf8'));
       if (await sourceDigest(workspace) !== pinnedSource) throw new Error('Pinned source changed during installation');
-      installs.push({ harness, sha: receipt.sha, home, location, treeHash: expected, sourceHash: pinnedSource, pluginVersion: manifest.version,
-        cliVersion: (await candidateRun([harness === 't3' ? await t3Binary() : harness, '--version'], { env })).trim() });
+      const cliVersion = harness === 'agy'
+        ? (await this.run(['agy', '--version'], { env: agyInstallEnv(join(home, 'install')) })).trim()
+        : (await candidateRun([harness === 't3' ? await t3Binary() : harness, '--version'], { env })).trim();
+      installs.push({ harness, sha: receipt.sha, home, location, treeHash: expected, sourceHash: pinnedSource, pluginVersion: manifest.version, cliVersion });
     }
     return installs;
   }
@@ -197,59 +236,88 @@ export class MacDriver implements Driver {
     for (const { installation, features } of plans) {
       const { harness, home } = installation, workspace = join(home, 'workspace');
       if (await sourceDigest(workspace) !== installation.sourceHash) throw new Error('Pinned source changed before exercise');
-      const env = isolatedEnv(home);
-      for (const { feature, cases } of features) {
-        const slug = feature.replace(/[^a-z0-9-]/g, '-'), dir = join(home, 'fixtures', slug), records = join(receipt.artifactRoot, 'sessions', harness, slug);
-        for (const path of [dir, records]) await mkdir(path, { recursive: true, mode: 0o700 });
-        const fixture: Fixture = { harness, dir, workspace, location: installation.location, run: this.candidate(home),
-          configHome: harness === 'codex' ? env.CODEX_HOME! : harness === 'grok' ? grokHome(env) : env.CLAUDE_CONFIG_DIR ?? join(env.HOME!, '.claude') };
-        const assertions: string[] = [], evidence: string[] = [];
-        if (setupFeature(feature)) this.setup = await snapshotSetup();
-        try {
-          for (const c of cases) {
-            await c.prepare?.(fixture);
-            const stdout = join(records, `${c.id}.jsonl`), stderr = join(records, `${c.id}.stderr`), cwd = c.cwd === 'workspace' ? workspace : dir;
-            const started = Date.now(), thread = join(records, `${c.id}.thread.json`);
-            let exitCode = 0, native: string[] = [];
-            if (harness === 'grok') ({ exitCode, files: native } = await grokSession({ location: installation.location, tree: installation.treeHash, cwd, env, prompt: c.prompt(fixture),
-              transcript: stdout, stderr, prefix: join(records, c.id) }));
-            else if (harness === 't3') {
-              const operatorSettings = sha256(await readFile(T3_OPERATOR_SETTINGS()));
-              await this.t3Thread(installation.location, cwd, join(home, 'server', `${slug}.${c.id}`), env, c.prompt(fixture), await c.t3Instances?.(fixture) ?? {}, { thread, stderr, transcript: stdout });
-              if (sha256(await readFile(T3_OPERATOR_SETTINGS())) !== operatorSettings) throw new Error(`${harness}/${feature}/${c.id}: t3-operator-settings-changed`);
+      const geminiDir = join(home, 'install/.gemini'), agyConfigHome = join(geminiDir, 'config');
+      const env = harness === 'agy' ? agyEnv(home, agyConfigHome) : isolatedEnv(home);
+      const fixtureRun: Command = harness === 'agy'
+        ? (args, options = {}) => this.run(args, { ...options, env })
+        : this.candidate(home);
+      if (harness === 'agy') {
+        await mkdir(agyConfigHome, { recursive: true, mode: 0o700 });
+        await mkdir(join(geminiDir, 'antigravity-cli'), { recursive: true, mode: 0o700 });
+        this.protectedInstructions ??= await snapshotProtectedInstructions();
+      }
+      try {
+        for (const { feature, cases } of features) {
+          const slug = feature.replace(/[^a-z0-9-]/g, '-'), dir = join(home, 'fixtures', slug), records = join(receipt.artifactRoot, 'sessions', harness, slug);
+          for (const path of [dir, records]) await mkdir(path, { recursive: true, mode: 0o700 });
+          const fixture: Fixture = { harness, dir, workspace, location: installation.location, run: fixtureRun,
+            configHome: harness === 'codex' ? env.CODEX_HOME! : harness === 'grok' ? grokHome(env) : harness === 'agy' ? agyConfigHome : env.CLAUDE_CONFIG_DIR ?? join(env.HOME!, '.claude') };
+          const assertions: string[] = [], evidence: string[] = [];
+          if (setupFeature(feature) && harness !== 'agy') this.setup = await snapshotSetup();
+          try {
+            for (const c of cases) {
+              try {
+                await c.prepare?.(fixture);
+                const stdout = join(records, `${c.id}.jsonl`), stderr = join(records, `${c.id}.stderr`), cwd = c.cwd === 'workspace' ? workspace : dir;
+                const started = Date.now(), thread = join(records, `${c.id}.thread.json`);
+                let exitCode = 0, native: string[] = [];
+                if (harness === 'grok') ({ exitCode, files: native } = await grokSession({ location: installation.location, tree: installation.treeHash, cwd, env, prompt: c.prompt(fixture),
+                  transcript: stdout, stderr, prefix: join(records, c.id) }));
+                else if (harness === 'agy') ({ exitCode, files: native } = await this.agyRecord({
+                  geminiDir, location: installation.location, tree: installation.treeHash, cwd, env, prompt: c.prompt(fixture),
+                  transcript: stdout, stderr, prefix: join(records, c.id), allowPermission: c.agyAllow?.(fixture), run: this.run,
+                }));
+                else if (harness === 't3') {
+                  const operatorSettings = sha256(await readFile(T3_OPERATOR_SETTINGS()));
+                  await this.t3Thread(installation.location, cwd, join(home, 'server', `${slug}.${c.id}`), env, c.prompt(fixture), await c.t3Instances?.(fixture) ?? {}, { thread, stderr, transcript: stdout });
+                  if (sha256(await readFile(T3_OPERATOR_SETTINGS())) !== operatorSettings) throw new Error(`${harness}/${feature}/${c.id}: t3-operator-settings-changed`);
+                }
+                else exitCode = await this.record(launch(harness, workspace, { cwd, addDirs: cwd === dir ? [] : [dir], codexSandbox: c.codexSandbox, claudePermission: c.claudePermission }),
+                  { cwd, env, input: sessionInput(harness, c.prompt(fixture)), stdout, stderr });
+                evidence.push(stdout, ...harness === 't3' ? [thread] : [], ...native, ...(await stat(stderr)).size ? [stderr] : []);
+                let record: SessionRecord, result;
+                try {
+                  const text = await readFile(stdout, 'utf8');
+                  const rollout = harness === 'codex' ? await this.rollout(env.CODEX_HOME!, text, join(records, `${c.id}.rollout.jsonl`)) : '';
+                  if (rollout) evidence.push(join(records, `${c.id}.rollout.jsonl`));
+                  record = harness === 'grok'
+                    ? parseGrok(text, exitCode, started, await readFile(join(records, `${c.id}.tool_definitions.json`), 'utf8'), await readFile(join(records, `${c.id}.chat_history.jsonl`), 'utf8'))
+                    : harness === 'agy'
+                      ? parseAgy(text, exitCode, started, await readFile(join(records, `${c.id}.plugins.json`), 'utf8'), await readFile(join(records, `${c.id}.transcript.jsonl`), 'utf8'), await readFile(join(records, `${c.id}.subagents.json`), 'utf8'), c.prompt(fixture))
+                      : parseSession(harness, text, exitCode, started, rollout);
+                  result = await c.assert(record, fixture);
+                } catch (error) { throw new Error(`${harness}/${feature}/${c.id}: ${error instanceof Error ? error.message : String(error)}`); }
+                assertions.push(...['exit-0', ...result.assertions, ...harness === 't3' ? ['t3-operator-settings-unchanged'] : []].map(id => `${c.id}:${id}`));
+                for (const file of result.files) {
+                  const copy = join(records, `${c.id}.${basename(file)}`);
+                  await copyFile(file, copy); evidence.push(copy);
+                }
+              } finally {
+                await c.cleanup?.(fixture);
+              }
             }
-            else exitCode = await this.record(launch(harness, workspace, { cwd, addDirs: cwd === dir ? [] : [dir], codexSandbox: c.codexSandbox, claudePermission: c.claudePermission }),
-              { cwd, env, input: sessionInput(harness, c.prompt(fixture)), stdout, stderr });
-            evidence.push(stdout, ...harness === 't3' ? [thread] : [], ...native, ...(await stat(stderr)).size ? [stderr] : []);
-            let record: SessionRecord, result;
-            try {
-              const text = await readFile(stdout, 'utf8');
-              const rollout = harness === 'codex' ? await this.rollout(env.CODEX_HOME!, text, join(records, `${c.id}.rollout.jsonl`)) : '';
-              if (rollout) evidence.push(join(records, `${c.id}.rollout.jsonl`));
-              record = harness === 'grok' ? parseGrok(text, exitCode, started, await readFile(join(records, `${c.id}.tool_definitions.json`), 'utf8'), await readFile(join(records, `${c.id}.chat_history.jsonl`), 'utf8')) : parseSession(harness, text, exitCode, started, rollout);
-              result = await c.assert(record, fixture);
-            } catch (error) { throw new Error(`${harness}/${feature}/${c.id}: ${error instanceof Error ? error.message : String(error)}`); }
-            assertions.push(...['exit-0', ...result.assertions, ...harness === 't3' ? ['t3-operator-settings-unchanged'] : []].map(id => `${c.id}:${id}`));
-            for (const file of result.files) {
-              const copy = join(records, `${c.id}.${basename(file)}`);
-              await copyFile(file, copy); evidence.push(copy);
+          } finally {
+            if (this.setup) {
+              try { await restoreSetup(this.setup); this.setup = undefined; }
+              catch (error) { this.restorationFailed = true; throw error; }
             }
           }
-        } finally {
-          if (this.setup) {
-            try { await restoreSetup(this.setup); this.setup = undefined; }
-            catch (error) { this.restorationFailed = true; throw error; }
-          }
+          const [transcript, ...artifacts] = await Promise.all(evidence.map(path => retainedFile(receipt.artifactRoot, path)));
+          const passed = `passed: ${assertions.join(' ')}`;
+          observations.push({ harness, feature, reviewer: 'recipe', assertions,
+            surface: { claude: 'claude -p stream-json with the candidate plugin-dir', codex: 'codex exec --json with the run-owned candidate installation',
+              t3: 't3 thread start on a run-owned T3 server whose Claude provider loads the candidate plugin-dir',
+              grok: 'grok agent stdio (ACP) with the candidate plugin-dir',
+              agy: 'agy acp (stdio) with the isolated candidate plugin installation' }[harness],
+            action: `recipe ${feature}: ${cases.map(c => c.id).join(', ')}`,
+            observed: publishable(passed) ? passed : `passed ${assertions.length} assertions; ids retained privately`,
+            transcript: transcript!.path, transcriptHash: transcript!.sha256, artifacts });
         }
-        const [transcript, ...artifacts] = await Promise.all(evidence.map(path => retainedFile(receipt.artifactRoot, path)));
-        const passed = `passed: ${assertions.join(' ')}`;
-        observations.push({ harness, feature, reviewer: 'recipe', assertions,
-          surface: { claude: 'claude -p stream-json with the candidate plugin-dir', codex: 'codex exec --json with the run-owned candidate installation',
-            t3: 't3 thread start on a run-owned T3 server whose Claude provider loads the candidate plugin-dir',
-            grok: 'grok agent stdio (ACP) with the candidate plugin-dir' }[harness],
-          action: `recipe ${feature}: ${cases.map(c => c.id).join(', ')}`,
-          observed: publishable(passed) ? passed : `passed ${assertions.length} assertions; ids retained privately`,
-          transcript: transcript!.path, transcriptHash: transcript!.sha256, artifacts });
+      } finally {
+        if (this.protectedInstructions) {
+          try { await verifyProtectedInstructions(this.protectedInstructions); }
+          catch (error) { this.restorationFailed = true; throw error; }
+        }
       }
       if (harness === 'codex') await assertCodexAuth(home);
       if (await treeHash(installation.location, ['skills/poteto-mode/scripts/node_modules']) !== installation.treeHash) throw new Error('Installed tree changed during exercise');

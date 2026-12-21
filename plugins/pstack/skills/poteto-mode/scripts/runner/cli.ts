@@ -4,14 +4,20 @@ import { type Lane, REGISTRY, resolveLane } from "./registry/index.ts";
 import { runLane } from "./run.ts";
 import { PARENTS, UsageError } from "./types.ts";
 
+const RUNNER_ROUTED_PARENTS = Object.values(PARENTS)
+  .filter((parent) => parent.explicitLaneRoute === "runner")
+  .map((parent) => parent.harness)
+  .join(" or ");
+
 const HELP = `Usage: pstack-runner --parent <${Object.keys(PARENTS).join("|")}> --provider <${REGISTRY.adapters.map((adapter) => adapter.id).join("|")}> \\
   --model <slug> --effort <level> --mode <read-only|isolated-write> \\
   [--writer-sandbox <bounded|full-access>] \\
   --prompt <file> --cwd <dir> --output <file> --receipt <file> [--timeout <seconds>]
 
 Runs exactly one external model lane. A Claude or Codex parent rejects its own
-provider; use that parent's native subagent primitive. A Grok parent runs every
-explicit Grok descriptor here. Output and receipt paths must not already exist.
+provider; use that parent's native subagent primitive. A ${RUNNER_ROUTED_PARENTS} parent
+runs every explicit descriptor of its own provider here. Output and receipt paths
+must not already exist.
 There is no implicit timeout. Pass --timeout only when the user or task supplies
 a real deadline; it is one end-to-end launcher deadline shared by setup,
 preflight, and model execution. --writer-sandbox

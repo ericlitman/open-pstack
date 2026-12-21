@@ -1,7 +1,7 @@
 export const REPO = 'ericlitman/open-pstack';
 export const HARNESSES = ['claude', 'codex'] as const;
 export type CoreHarness = typeof HARNESSES[number];
-export const LIVE_HARNESSES = [...HARNESSES, 't3', 'grok'] as const;
+export const LIVE_HARNESSES = [...HARNESSES, 't3', 'grok', 'agy'] as const;
 export const WRITER_PROVIDERS = ['devin', 'dsh', 'opencode', 'agy', 'cursor', 'amp', 'muse'] as const;
 export type Harness = typeof LIVE_HARNESSES[number];
 export type Phase = 'resolve' | 'classify' | 'prepare' | 'exercise' | 'publish' | 'failed' | 'head-moved';
@@ -49,11 +49,22 @@ export interface GitHub {
   comment(pr: number, body: string): Promise<string>;
   status(sha: string, state: 'success' | 'failure', target: string, description: string): Promise<void>;
 }
+export interface SessionTool {
+  name: string;
+  id: string;
+  input: Record<string, any>;
+  parent: string | null;
+  result?: string;
+  failed: boolean;
+  stepIndex?: number;
+  settledStepIndex?: number;
+}
 export interface SessionRecord {
   harness: Harness; exitCode: number; started: number;
+  sessionId?: string;
   skills: string[];
   commands: string[];
-  tools: { name: string; id: string; input: Record<string, any>; parent: string | null; result?: string; failed: boolean }[];
+  tools: SessionTool[];
   context: string[];
   agents?: string[];
 }

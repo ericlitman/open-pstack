@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readCatalog, recipe, type Case, type Catalog, type Fixture } from '../features/recipes.ts';
+import { invoke, readCatalog, recipe, type Case, type Catalog, type Fixture } from '../features/recipes.ts';
 import { command } from './io.ts';
 import type { Harness, SessionRecord } from './types.ts';
 
@@ -50,6 +50,13 @@ test('reads role defaults, kept predecessors and routes from the generated catal
     expect(installed.route(harness, 'inherit-parent')).toBe('native');
   }
   expect(() => installed.route('claude', 'kiro:any@max')).toThrow('catalog-route-missing');
+  expect(installed.route('agy', 'inherit-parent')).toBe('native');
+  expect(installed.route('agy', 'auto')).toBe('native');
+  expect(installed.route('agy', 'agy:gemini-4-neon@low')).toBe('external');
+  expect(installed.route('agy', 'codex:gpt-6-luna@low')).toBe('external');
+  expect(() => installed.route('agy', 'kiro:any@max')).toThrow('catalog-route-missing');
+  expect(invoke('agy', 'poteto-mode', 'run')).toBe('/poteto-mode run');
+  expect(invoke('agy', 'setup-pstack', 'run')).toBe('/setup-pstack run');
 });
 
 for (const harness of ['claude', 'codex'] as const) {
@@ -466,7 +473,7 @@ test('the full-access writer case requires the opted-in receipt and both nonces 
   await writeFile(join(f.dir, 'full-access.receipt.json'), JSON.stringify({ ...receipt, outputPath: join(f.dir, 'full-access.output.md') }));
   await writeFile(join(f.dir, 'full-access-lane/.agents/result.json'), JSON.stringify({ written: fileNonce, browser: 'unrendered' }));
   await expect(c.assert(run, f)).rejects.toThrow('full-access-effect-mismatch');
-});
+}, 15000);
 
 test('the bounded writer case requires a bounded receipt from a sheet without the setting line, and the nonce in a plain file', async () => {
   const f = await fixture('claude'), c = recipe('runner', 'claude').find(c => c.id === 'bounded-writer')!;

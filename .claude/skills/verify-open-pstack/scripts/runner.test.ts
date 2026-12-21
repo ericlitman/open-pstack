@@ -21,7 +21,7 @@ async function launch(f: Fixture, prompt: string): Promise<string> {
   await mkdir(bin);
   await writeFile(join(bin, 'claude'), FAKE_CLAUDE); await chmod(join(bin, 'claude'), 0o755);
   const launcher = join(f.location, 'skills/poteto-mode/scripts/runner/pstack-runner');
-  const child = Bun.spawn([launcher, ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdout: 'pipe', stderr: 'pipe' });
+  const child = Bun.spawn([launcher, ...args], { env: { ...process.env, CLAUDE_CONFIG_DIR: f.configHome, PATH: `${bin}:${process.env.PATH}` }, stdout: 'pipe', stderr: 'pipe' });
   const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
   expect(code, stderr).toBe(0);
   return `${launcher} ${args.join(' ')}`;

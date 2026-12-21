@@ -1,6 +1,6 @@
 # Upstream synchronization
 
-open-pstack tracks [Cursor's pstack](https://github.com/cursor/plugins/tree/main/pstack) while adapting Cursor-specific primitives for Claude Code, Codex and T3 Code.
+open-pstack tracks [Cursor's pstack](https://github.com/cursor/plugins/tree/main/pstack) while adapting Cursor-specific primitives for Claude Code, Codex, Grok, standalone Antigravity CLI and T3 Code.
 
 ## Current sync point
 
@@ -81,6 +81,8 @@ The table above is the current Cursor sync point. Open Pstack 1.22.0 to 1.23.0 t
 - **#253 — T3 Code parent**: Cursor has no T3 Code route. The port adds the `T3 host` section to `provider-dispatch.md`: a lane whose provider T3 offers and has enabled goes through `delegate_task`, and any other lane takes the standalone route of the Claude Code or Codex runtime. `codex-tools.md` points to it, and `setup-pstack/SKILL.md` routes its probes and smoke panel the same way at its existing steps. No other skill body changes. Keep these lines during syncs.
 
 - **#281 — Grok parent**: Cursor has no Grok parent. Started from max-metaplanet's PR #282. The port adds `grok` to `PARENTS` with `explicitLaneRoute: "runner"`, so the generated route table has a Grok parent column and the runner accepts `--parent grok`, including a Grok provider. Claude and Codex keep `native` and stay native-only for their own provider. It adds `plugins/pstack/.grok-plugin/plugin.json` and the generated `grok-agents/` directory, a Grok column and a Waits on Grok section in `codex-tools.md`, the Grok rules in `provider-dispatch.md`, and the Grok sheet in `setup-pstack/SKILL.md` at its existing steps. Keep these lines during syncs.
+
+- **Standalone Antigravity CLI (`agy`) parent** (related to #316): Cursor has no standalone Antigravity CLI parent. The port adds `agy` to `PARENTS` with `explicitLaneRoute: "runner"` and `identityPrefixes: ["ANTIGRAVITY_"]`, moves the generated Claude lane agents to `plugins/pstack/claude-agents/` (listed explicitly alongside `agents/poteto-agent.md` and `agents/comment-sicko.md` in `.claude-plugin/plugin.json`), adds `plugins/pstack/.antigravity-plugin/plugin.json`, adds an Antigravity CLI column, home/sheet rules (`<config-home>/rules/pstack-models.md` with `trigger: always_on`), and Waits on Antigravity section in `codex-tools.md`, adds the Antigravity CLI rules in `provider-dispatch.md`, and keeps every shipped `SKILL.md` body under `agy`'s 24,000-byte limit (including `setup-pstack/SKILL.md`, moving duplicated pre-probe host prerequisite prose to `provider-dispatch.md`). T3 Code's Antigravity parent runtime stays separate under #316. Keep these lines during syncs.
 
 ## Check for changes
 

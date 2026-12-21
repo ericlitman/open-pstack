@@ -53,7 +53,7 @@ describe('exact-head evidence publication', () => {
 
   test('a runtime change runs only the named features, plus project-skill in both harnesses under self-test', async () => {
     const f = fixture(true, true), receipt = await verify(f.options);
-    expect(receipt.selection.features).toEqual(['claude:skill-invocation:architect', 'codex:skill-invocation:architect', 'grok:dispatch', 'grok:setup']);
+    expect(receipt.selection.features).toEqual(['agy:dispatch', 'agy:setup', 'claude:skill-invocation:architect', 'codex:skill-invocation:architect', 'grok:dispatch', 'grok:setup']);
     expect(receipt.runFeatures).toEqual(['claude:skill-invocation:architect']);
     expect(receipt.installations.map(record => record.harness).sort()).toEqual([...HARNESSES]);
     expect(receipt.observations.map(record => `${record.harness}/${record.feature}`).sort()).toEqual(['claude/project-skill', 'claude/skill-invocation:architect', 'codex/project-skill']);
@@ -163,6 +163,176 @@ describe('exact-head evidence publication', () => {
     expect(f.comments).toHaveLength(0);
     expect(f.calls.some(call => call.startsWith('status:'))).toBe(false);
     expect(f.saved.at(-1)?.failure).toContain('Setup restoration failed');
+  });
+
+  test('post-exercise protected instruction mutation before MacDriver.cleanup completes fails cleanup and publishes zero comments or statuses', async () => {
+    const root = temporary();
+    const savedHome = process.env.HOME;
+    const fakeHome = join(root, 'operator-home');
+    mkdirSync(join(fakeHome, '.gemini/config/rules'), { recursive: true, mode: 0o700 });
+    const protectedSheet = join(fakeHome, '.gemini/config/rules/pstack-models.md');
+
+    const home = join(root, 'state/agy'), workspace = join(home, 'workspace');
+    const realRepo = realpathSync(join(import.meta.dir, '../../../..'));
+    mkdirSync(join(workspace, 'plugins/pstack/skills/poteto-mode/scripts/runner'), { recursive: true });
+    mkdirSync(join(workspace, 'plugins/pstack/skills/poteto-mode/references'), { recursive: true });
+    mkdirSync(join(workspace, '.claude/skills/verify-open-pstack'), { recursive: true });
+    mkdirSync(join(workspace, '.agents/skills'), { recursive: true });
+    execFileSync('ln', ['-s', '../../.claude/skills/verify-open-pstack', join(workspace, '.agents/skills/verify-open-pstack')]);
+    execFileSync('cp', [
+      join(realRepo, 'plugins/pstack/skills/poteto-mode/references/model-catalog.md'),
+      join(workspace, 'plugins/pstack/skills/poteto-mode/references/model-catalog.md'),
+    ]);
+    mkdirSync(join(workspace, 'plugins/pstack/skills/poteto-mode'), { recursive: true });
+    writeFileSync(join(workspace, 'plugins/pstack/skills/poteto-mode/SKILL.md'), '---\nname: poteto-mode\n---\n');
+    writeFileSync(join(workspace, 'plugins/pstack/skills/poteto-mode/scripts/runner/pstack-runner'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const installedLocation = join(home, 'install/.gemini/config/plugins/pstack');
+    mkdirSync(join(installedLocation, '..'), { recursive: true, mode: 0o700 });
+    execFileSync('cp', ['-R', join(workspace, 'plugins/pstack'), installedLocation]);
+
+    const { treeHash } = await import('./io.ts');
+    const { sourceDigest } = await import('./provenance.ts');
+    const sessionId = '01a1bc71-6890-7753-8fe5-126e7a38df5c';
+    const child1 = '01a1bc71-7514-7380-a5ac-8381a8802b0c';
+    const child2 = '01a1bc71-8888-7380-a5ac-8381a8802b0d';
+
+    process.env.HOME = fakeHome;
+    try {
+      const installation = {
+        harness: 'agy' as const,
+        home,
+        location: installedLocation,
+        sha: SHA,
+        cliVersion: '1.5.30',
+        pluginVersion: '1.22.0',
+        treeHash: await treeHash(installedLocation),
+        sourceHash: await sourceDigest(workspace),
+      };
+
+      const mac = new MacDriver(command, undefined, [], async (opts) => {
+        const { readFileSync } = await import('node:fs');
+        const markers = [1, 2, 3, 4].map(n => readFileSync(join(opts.cwd, `marker-${n}.txt`), 'utf8').trim());
+        const launcher = join(installedLocation, 'skills/poteto-mode/scripts/runner/pstack-runner');
+        const nowIso = new Date().toISOString();
+
+        for (const [idx, provider, model, cliModel] of [[2, 'agy', 'gemini-4-neon', 'gemini-4-neon-low'], [3, 'codex', 'gpt-6-luna', 'gpt-6-luna']] as const) {
+          const p = join(opts.cwd, `lane-${idx + 1}.prompt.md`);
+          const o = join(opts.cwd, `lane-${idx + 1}.output.md`);
+          const r = join(opts.cwd, `lane-${idx + 1}.receipt.json`);
+          writeFileSync(p, `Read marker-${idx + 1}.txt\n`);
+          writeFileSync(o, `${markers[idx]}\n`);
+          const argv = provider === 'agy'
+            ? ['agy', '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', cliModel]
+            : ['codex', 'exec', '--sandbox', 'read-only', '--model', model, '--config', 'model_reasoning_effort="low"', '--json', '-'];
+          writeFileSync(r, JSON.stringify({
+            status: 'complete',
+            preflight: { argv: ['models'], status: 'passed', evidence: 'ok' },
+            exitCode: 0,
+            parent: 'agy',
+            provider,
+            model,
+            effort: 'low',
+            mode: 'read-only',
+            modelVerified: false,
+            modelEvidence: 'pinned-argv',
+            reportedModel: null,
+            cwd: opts.cwd,
+            promptPath: p,
+            outputPath: o,
+            startedAt: nowIso,
+            completedAt: nowIso,
+            argv,
+          }));
+        }
+
+        const cmd3 = `${launcher} --parent agy --provider agy --model gemini-4-neon --effort low --mode read-only --prompt ${join(opts.cwd, 'lane-3.prompt.md')} --output ${join(opts.cwd, 'lane-3.output.md')} --receipt ${join(opts.cwd, 'lane-3.receipt.json')} --cwd ${opts.cwd}`;
+        const cmd4 = `${launcher} --parent agy --provider codex --model gpt-6-luna --effort low --mode read-only --prompt ${join(opts.cwd, 'lane-4.prompt.md')} --output ${join(opts.cwd, 'lane-4.output.md')} --receipt ${join(opts.cwd, 'lane-4.receipt.json')} --cwd ${opts.cwd}`;
+        const p1 = `Read ${join(opts.cwd, 'marker-1.txt')}`;
+        const p2 = `Read ${join(opts.cwd, 'marker-2.txt')}`;
+
+        const acpLines = [
+          JSON.stringify({ from: 'client', message: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} } }),
+          JSON.stringify({ from: 'agent', message: { jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } } }),
+          JSON.stringify({ from: 'client', message: { jsonrpc: '2.0', id: 2, method: 'session/new', params: {} } }),
+          JSON.stringify({ from: 'agent', message: { jsonrpc: '2.0', id: 2, result: { sessionId } } }),
+          JSON.stringify({ from: 'client', message: { jsonrpc: '2.0', id: 3, method: 'session/set_model', params: { sessionId, modelId: 'gemini-4-neon-low' } } }),
+          JSON.stringify({ from: 'agent', message: { jsonrpc: '2.0', id: 3, result: {} } }),
+          JSON.stringify({ from: 'client', message: { jsonrpc: '2.0', id: 4, method: 'session/prompt', params: { sessionId } } }),
+          JSON.stringify({ from: 'agent', message: { jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'sk', name: 'read_file', rawInput: { Path: join(installedLocation, 'skills/poteto-mode/SKILL.md') }, status: 'completed' } } } }),
+          JSON.stringify({ from: 'agent', message: { jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 's1', name: 'invoke_subagent', rawInput: { TypeName: 'poteto-agent', Role: 'lane-1', Prompt: p1 }, status: 'completed' } } } }),
+          JSON.stringify({ from: 'agent', message: { jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 's2', name: 'invoke_subagent', rawInput: { TypeName: 'poteto-agent', Role: 'lane-2', Prompt: p2 }, status: 'completed' } } } }),
+          JSON.stringify({ from: 'agent', message: { jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'r3', name: 'run_command', rawInput: { CommandLine: cmd3 }, status: 'completed', rawOutput: { output: 'ok', exit_code: 0 } } } } }),
+          JSON.stringify({ from: 'agent', message: { jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'r4', name: 'run_command', rawInput: { CommandLine: cmd4 }, status: 'completed', rawOutput: { output: 'ok', exit_code: 0 } } } } }),
+          JSON.stringify({ from: 'agent', message: { jsonrpc: '2.0', id: 4, result: { stopReason: 'end_turn', usage: { totalTokens: 10 } } } }),
+        ];
+        writeFileSync(opts.transcript, acpLines.join('\n') + '\n');
+        writeFileSync(opts.stderr, '');
+        writeFileSync(`${opts.prefix}.plugins.json`, JSON.stringify([{
+          name: 'pstack',
+          enabled: true,
+          version: '1.22.0',
+          path: installedLocation,
+          skills: data.skills,
+          agents: ['comment-sicko', 'poteto-agent'],
+        }]));
+        writeFileSync(`${opts.prefix}.transcript.jsonl`, JSON.stringify({ step_index: 0, type: 'USER_INPUT', status: 'DONE', content: 'go' }) + '\n');
+        const makeChildTranscript = (prompt: string, markerFile: string, markerVal: string) => [
+          JSON.stringify({ step_index: 0, type: 'USER_INPUT', status: 'DONE', content: prompt }),
+          JSON.stringify({
+            step_index: 1,
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            tool_calls: [
+              { name: 'read_file', args: { Path: JSON.stringify(markerFile) } },
+              { name: 'send_message', args: { Recipient: JSON.stringify(sessionId), Message: JSON.stringify(markerVal) } },
+            ],
+          }),
+          JSON.stringify({ step_index: 2, type: 'GENERIC', status: 'DONE', content: `${markerVal}\n` }),
+          JSON.stringify({ step_index: 3, type: 'GENERIC', status: 'DONE', content: 'Message sent' }),
+        ].join('\n');
+        writeFileSync(`${opts.prefix}.subagents.json`, JSON.stringify({
+          subagents: [
+            { meta: { conversationId: child1, subagentDescriptor: { typeName: 'poteto-agent', role: 'lane-1' }, state: 'SUBAGENT_STATE_COMPLETED', spawnStepIndex: 1 }, transcript: makeChildTranscript(p1, join(opts.cwd, 'marker-1.txt'), markers[0]!) },
+            { meta: { conversationId: child2, subagentDescriptor: { typeName: 'poteto-agent', role: 'lane-2' }, state: 'SUBAGENT_STATE_COMPLETED', spawnStepIndex: 2 }, transcript: makeChildTranscript(p2, join(opts.cwd, 'marker-2.txt'), markers[1]!) },
+          ],
+          messages: [
+            { sender: child1, recipient: sessionId, content: markers[0]! },
+            { sender: child2, recipient: sessionId, content: markers[1]! },
+          ],
+        }));
+        return { exitCode: 0, files: [`${opts.prefix}.plugins.json`, `${opts.prefix}.transcript.jsonl`, `${opts.prefix}.subagents.json`] };
+      }, async () => {});
+
+      const f = fixture(true);
+      f.options.root = root;
+      f.options.features = ['agy:dispatch'];
+      f.options.driver = {
+        async preflight() { f.calls.push('preflight'); },
+        async prepare() { f.calls.push('prepare'); return [installation]; },
+        async exercise(r) {
+          f.calls.push('exercise');
+          const obs = await mac.exercise(r);
+          writeFileSync(protectedSheet, 'mutated AFTER exercise returned, BEFORE cleanup!\n', { mode: 0o600 });
+          return obs;
+        },
+        async cleanup() {
+          f.calls.push('cleanup');
+          await mac.cleanup();
+        },
+      };
+
+      await expect(verify(f.options)).rejects.toThrow('Protected instruction file changed during verification');
+      expect(f.calls.filter(c => c === 'cleanup')).toHaveLength(2);
+      expect(f.comments).toHaveLength(0);
+      expect(f.calls.some(c => c.startsWith('status:'))).toBe(false);
+
+      rmSync(protectedSheet, { force: true });
+      await expect(mac.cleanup()).rejects.toThrow('Setup restoration failed; publication forbidden');
+    } finally {
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+    }
   });
 
   test('failure publication is structured and excludes raw exceptions, transcripts, and artifact paths', async () => {
