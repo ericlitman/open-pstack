@@ -85,7 +85,7 @@ export type ParseResult =
   | { readonly kind: "complete"; readonly text: string; readonly metadata: ProviderMetadata }
   | {
     readonly kind: "provider-failure";
-    readonly status: "cancelled" | "child-failed";
+    readonly status: "cancelled" | "child-failed" | "unavailable-model";
     readonly message: string;
     readonly metadata: ProviderMetadata;
   }
