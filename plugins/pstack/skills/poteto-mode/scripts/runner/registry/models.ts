@@ -58,13 +58,16 @@ export const FAMILIES = [
   }),
   family({
     name: "astra",
-    label: "GPT-6.2 Astra",
+    label: "GPT-6.3 Astra",
     provider: "codex",
-    model: "gpt-6.2-astra",
+    model: "gpt-6.3-astra",
     efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.172.0
-    defaultEffort: "xhigh",
+    defaultEffort: "high",
     upstream: null,
-    predecessors: [{ model: "gpt-6-astra", efforts: UP_TO_ULTRA }],
+    predecessors: [
+      { model: "gpt-6-astra", efforts: UP_TO_ULTRA },
+      { model: "gpt-6.2-astra", efforts: UP_TO_ULTRA },
+    ],
   }),
   family({
     name: "sonnet",
@@ -206,19 +209,28 @@ export const FAMILIES = [
     defaultEffort: "high",
     upstream: "gemini-4-neon-xhigh",
   }),
+  family({
+    name: "gemini-helium",
+    label: "Gemini Helium (Antigravity)",
+    provider: "agy",
+    model: "gemini-helium",
+    efforts: { low: "gemini-helium-low", medium: "gemini-helium-medium", high: "gemini-helium-high", xhigh: "gemini-helium-xhigh" },
+    defaultEffort: "high",
+    upstream: null,
+  }),
 ] as const;
 export type FamilyName = (typeof FAMILIES)[number]["name"];
 
 export const ROLE_DEFAULTS = [
-  { role: "feature, refactoring", lanes: ["opus"] },
-  { role: "bug-fix", lanes: ["sol"] },
-  { role: "perf-issue", lanes: ["sol"] },
-  { role: "hillclimb", lanes: ["sol"] },
-  { role: "judgment and prose", lanes: ["gemini-4-neon"] },
+  { role: "feature, refactoring", lanes: ["gemini-4-neon"] },
+  { role: "bug-fix", lanes: ["opus"] },
+  { role: "perf-issue", lanes: ["gemini-4-neon"] },
+  { role: "hillclimb", lanes: ["gemini-4-neon"] },
+  { role: "judgment and prose", lanes: ["astra"] },
   { role: "arena runners", lanes: ["gemini-4-neon", "astra", "fable"] },
   { role: "arena cross-judge pool", lanes: ["gemini-4-neon", "fable", "astra"] },
   { role: "swarm workers", lanes: ["opus"] },
-  { role: "interrogate reviewers", lanes: ["sol", "gemini-4-neon", "opus"] },
+  { role: "interrogate reviewers", lanes: ["astra", "gemini-helium", "opus"] },
 ] as const satisfies readonly RoleDefault<FamilyName>[];
 
 export const RELEASED_PAIRS = [
@@ -249,4 +261,6 @@ export const RELEASED_PAIRS = [
   { pair: "codex:gpt-6.2-astra", family: "astra" },
   { pair: "codex:gpt-6.1-terra", family: "terra" },
   { pair: "agy:gemini-4-neon", family: "gemini-4-neon" },
+  { pair: "codex:gpt-6.3-astra", family: "astra" },
+  { pair: "agy:gemini-helium", family: "gemini-helium" },
 ] as const satisfies readonly ReleasedPair<FamilyName>[];
