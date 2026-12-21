@@ -9,11 +9,11 @@ Model and provider facts for [`provider-dispatch.md`](provider-dispatch.md), whi
 | Family | Label | Provider | Model | Default effort | Selectable efforts | Claude-native agents | Status | Upstream pstack choice |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | fable | Fable | claude | fable | medium | low medium high xhigh max | `pstack-fable-<effort>` | default | - |
-| sol | GPT-6.2 Sol | codex | gpt-6.2-sol | xhigh | low medium high xhigh max ultra | - | default | gpt-5.6-sol-max |
+| sol | GPT-6.2 Sol | codex | gpt-6.2-sol | xhigh | low medium high xhigh max ultra | - | optional | gpt-5.6-sol-max |
 | grok | Grok 4.7 | grok | grok-4.7 | xhigh | low medium high xhigh max | - | optional | grok-4.7-xhigh-fast |
 | opus | Opus | claude | opus | high | low medium high xhigh max | `pstack-opus-<effort>` | default | opus |
 | luna | GPT-6 Luna | codex | gpt-6-luna | max | low medium high xhigh max | - | optional | - |
-| astra | GPT-6.2 Astra | codex | gpt-6.2-astra | xhigh | low medium high xhigh max ultra | - | default | - |
+| astra | GPT-6.3 Astra | codex | gpt-6.3-astra | high | low medium high xhigh max ultra | - | default | - |
 | sonnet | Sonnet | claude | sonnet | max | low medium high xhigh max | `pstack-sonnet-<effort>` | optional | - |
 | opus-5-5 | Opus 5.5 | claude | claude-opus-5-5 | max | low medium high xhigh max | `pstack-opus-5-5-<effort>` | optional | claude-opus-5-5-xhigh |
 | haiku-5-5 | Haiku 5.5 | claude | claude-haiku-5-5 | max | low medium high xhigh max | `pstack-haiku-5-5-<effort>` | optional | - |
@@ -29,6 +29,7 @@ Model and provider facts for [`provider-dispatch.md`](provider-dispatch.md), whi
 | muse-wonder-full-1.0 | Muse Wonder Full 1.0 | muse | muse-wonder-full-1.0 | xhigh | low medium high xhigh max | - | optional | - |
 | terra | GPT-6.1 Terra | codex | gpt-6.1-terra | xhigh | low medium high xhigh max ultra | - | optional | - |
 | gemini-4-neon | Gemini 4 Neon (Antigravity) | agy | gemini-4-neon | high | low medium high xhigh | - | default | gemini-4-neon-xhigh |
+| gemini-helium | Gemini Helium (Antigravity) | agy | gemini-helium | high | low medium high xhigh | - | default | - |
 
 A family is `default` when a role default names it and `optional` otherwise. A Claude-native agent exists for each selectable effort of a Claude family.
 
@@ -52,6 +53,10 @@ Effort in the model ID: for these families the effort selects the CLI model, and
 | gemini-4-neon | medium | `gemini-4-neon-medium` |
 | gemini-4-neon | high | `gemini-4-neon-high` |
 | gemini-4-neon | xhigh | `gemini-4-neon-xhigh` |
+| gemini-helium | low | `gemini-helium-low` |
+| gemini-helium | medium | `gemini-helium-medium` |
+| gemini-helium | high | `gemini-helium-high` |
+| gemini-helium | xhigh | `gemini-helium-xhigh` |
 
 ## Kept predecessors and normalization
 
@@ -60,7 +65,8 @@ Effort in the model ID: for these families the effort selects the CLI model, and
 | codex | gpt-5.6-sol | sol | gpt-6.2-sol | low medium high xhigh max ultra |
 | codex | gpt-6.1-sol | sol | gpt-6.2-sol | low medium high xhigh max ultra |
 | grok | grok-4.6 | grok | grok-4.7 | low medium high xhigh max |
-| codex | gpt-6-astra | astra | gpt-6.2-astra | low medium high xhigh max ultra |
+| codex | gpt-6-astra | astra | gpt-6.3-astra | low medium high xhigh max ultra |
+| codex | gpt-6.2-astra | astra | gpt-6.3-astra | low medium high xhigh max ultra |
 
 Rolling aliases:
 
@@ -256,13 +262,13 @@ The complete first-run sheet. A sheet that lacks a role uses that role's line he
 
 Provider-qualified per-role choices. Read the installed pstack provider-dispatch reference before dispatching a configured role. Every documented role remains present. `inherit-parent` and `auto` use the parent model natively and still count as one panel lane.
 
-feature, refactoring: claude:opus@high
-bug-fix: codex:gpt-6.2-sol@xhigh
-perf-issue: codex:gpt-6.2-sol@xhigh
-hillclimb: codex:gpt-6.2-sol@xhigh
-judgment and prose: agy:gemini-4-neon@high
-arena runners: agy:gemini-4-neon@high, codex:gpt-6.2-astra@xhigh, claude:fable@medium
-arena cross-judge pool: agy:gemini-4-neon@high, claude:fable@medium, codex:gpt-6.2-astra@xhigh
+feature, refactoring: agy:gemini-4-neon@high
+bug-fix: claude:opus@high
+perf-issue: agy:gemini-4-neon@high
+hillclimb: agy:gemini-4-neon@high
+judgment and prose: codex:gpt-6.3-astra@high
+arena runners: agy:gemini-4-neon@high, codex:gpt-6.3-astra@high, claude:fable@medium
+arena cross-judge pool: agy:gemini-4-neon@high, claude:fable@medium, codex:gpt-6.3-astra@high
 swarm workers: claude:opus@high
-interrogate reviewers: codex:gpt-6.2-sol@xhigh, agy:gemini-4-neon@high, claude:opus@high
+interrogate reviewers: codex:gpt-6.3-astra@high, agy:gemini-helium@high, claude:opus@high
 ```

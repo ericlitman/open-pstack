@@ -98,7 +98,7 @@ In Codex, ask:
 Use pstack:setup-pstack to configure pstack.
 ```
 
-Setup checks the role assignments, shows how each model will start, and probes each assigned model before saving. The default panels use one model from each of three providers, as the [role defaults](plugins/pstack/skills/poteto-mode/references/model-catalog.md#role-defaults) list. Their Gemini seats write files through Antigravity, which no sandbox confines, so setup asks once whether to allow that with the line `agy writer sandbox: full-access`. The [model catalog](plugins/pstack/skills/poteto-mode/references/model-catalog.md) lists every other choice.
+Setup checks the role assignments, shows how each model will start, and probes each assigned model before saving. The default panels use one model from each of three providers, as the [role defaults](plugins/pstack/skills/poteto-mode/references/model-catalog.md#role-defaults) list. The role defaults assign Gemini on Antigravity to solo coding writer roles as well as panels, and no sandbox confines Antigravity writes, so setup asks once whether to allow that with the line `agy writer sandbox: full-access`. The [model catalog](plugins/pstack/skills/poteto-mode/references/model-catalog.md) lists every other choice.
 
 The first run asks before saving. A rerun also asks when you name a change, or when it finds an invalid sheet or a choice only you can make. A failed probe stops setup before it saves anything. A rerun that changes nothing prints what it kept and saves without asking. After its smoke test, setup offers to generate a verification skill when the project has no way to drive the real app for proof, and a formal verification skill when it has none. A rerun that changes nothing only mentions each offer.
 

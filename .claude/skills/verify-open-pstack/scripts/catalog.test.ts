@@ -182,7 +182,7 @@ for (const harness of ['claude', 'codex'] as const) {
   test(`${harness}: the runner recipe's default route is the candidate's role default for this parent`, async () => {
     const f = await fixture(harness), [c] = recipe('runner', harness), installed = await readCatalog(location);
     await c!.prepare!(f);
-    const [route] = installed.defaults.get(harness === 'claude' ? 'bug-fix' : 'judgment and prose')!;
+    const [route] = installed.defaults.get(harness === 'claude' ? 'judgment and prose' : 'bug-fix')!;
     const [provider, rest] = route!.split(':'), [model, effort] = rest!.split('@');
     expect(provider).not.toBe(harness);
     expect(c!.prompt(f)).toContain(`--parent ${harness} --provider ${provider} --model ${model} --effort ${effort} --mode read-only`);
@@ -367,7 +367,13 @@ test('the migrate-defaults case starts from an unmarked old-default sheet and re
   }
   expect(old.get('judgment and prose')).toEqual(['claude:opus@max']);
 
-  const migrated = [...installed.defaults].map(([role, lanes]) => `${role}: ${(role === 'judgment and prose' ? ['claude:opus@high'] : lanes).join(', ')}`);
+  const lowered: Record<string, string[]> = {
+    'bug-fix': ['codex:gpt-6.2-sol@xhigh'],
+    'perf-issue': ['codex:gpt-6.2-sol@xhigh'],
+    'hillclimb': ['codex:gpt-6.2-sol@xhigh'],
+    'judgment and prose': ['claude:opus@high'],
+  };
+  const migrated = [...installed.defaults].map(([role, lanes]) => `${role}: ${(lowered[role] ?? lanes).join(', ')}`);
   const written = `${HEADER}${migrated.join('\n')}\n${AGY}${BOUNDED}`;
   await writeFile(path, written);
   expect((await c.assert(record('claude', 'pstack:setup-pstack'), f)).assertions)
@@ -380,6 +386,7 @@ test('the migrate-defaults case starts from an unmarked old-default sheet and re
     [written.replace(/\nswarm workers: [^\n]*/, '\nswarm workers: grok:grok-4.7@xhigh'), 'migrated-sheet-mismatch'],
     [written.replace(/\ninterrogate reviewers: [^\n]*/, '\ninterrogate reviewers: claude:opus@high, codex:gpt-6.2-sol@xhigh, grok:grok-4.7@xhigh'), 'migrated-sheet-mismatch'],
     [written.replace(/\nbug-fix: [^\n]*/, '\nbug-fix: codex:gpt-6.2-sol@max'), 'migrated-sheet-mismatch'],
+    [written.replace(/\nbug-fix: [^\n]*/, '\nbug-fix: claude:opus@high'), 'migrated-sheet-mismatch'],
   ]) {
     await writeFile(path, wrong!);
     await expect(c.assert(record('claude', 'pstack:setup-pstack'), f)).rejects.toThrow(reason);

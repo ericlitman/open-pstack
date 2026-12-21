@@ -30,7 +30,7 @@ export interface Case {
 }
 
 export const CLAUDE_TOOLS = 'Skill,Read,Glob,Grep,Write,Edit,Bash,Agent,Task,TodoWrite';
-export const DEFAULT_ROLES: Record<CoreHarness, string> = { claude: 'bug-fix', codex: 'judgment and prose' };
+export const DEFAULT_ROLES: Record<CoreHarness, string> = { claude: 'judgment and prose', codex: 'bug-fix' };
 export const ROUTE = /^([a-z][a-z0-9-]*):([A-Za-z0-9._/-]+)@([a-z]+)$/;
 const SETUP_DESCRIPTOR = 'claude:opus@high';
 const DESCRIPTOR = /\b[a-z][a-z0-9-]*:[A-Za-z0-9._/-]+@[a-z]+/g;
@@ -696,7 +696,12 @@ const OLD_DEFAULTS: Record<string, string[]> = {
   'swarm workers': ['grok:grok-4.7@xhigh'],
   'interrogate reviewers': OLD_PANEL,
 };
-const LOWERED_ROLE = 'judgment and prose';
+const LOWERED_ROLES: Record<string, string[]> = {
+  'bug-fix': ['codex:gpt-6.2-sol@xhigh'],
+  'perf-issue': ['codex:gpt-6.2-sol@xhigh'],
+  'hillclimb': ['codex:gpt-6.2-sol@xhigh'],
+  'judgment and prose': [SETUP_DESCRIPTOR],
+};
 function migrateDefaults(): Case {
   let expected: string[] = [];
   return {
@@ -706,7 +711,7 @@ function migrateDefaults(): Case {
     async prepare(f) {
       const roles = [...(await readCatalog(f.location)).defaults];
       for (const role of Object.keys(OLD_DEFAULTS)) if (!roles.some(([name]) => name === role)) throw new Error(`catalog-role-missing:${role}`);
-      expected = roles.map(([role, lanes]) => `${role}: ${(role === LOWERED_ROLE ? [SETUP_DESCRIPTOR] : lanes).join(', ')}`).sort();
+      expected = roles.map(([role, lanes]) => `${role}: ${(LOWERED_ROLES[role] ?? lanes).join(', ')}`).sort();
       const old = roles.map(([role]) => `${role}: ${OLD_DEFAULTS[role]!.join(', ')}`).join('\n');
       await writeFile(join(f.configHome, 'pstack-models.md'), `${TITLE}\n${old}\n${AGY_SETTING}\n`);
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
