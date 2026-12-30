@@ -5,8 +5,7 @@ import { join, resolve } from "node:path";
 import { access } from "../registry/contract.ts";
 import type { LaneRequest } from "../registry/index.ts";
 import { adapterSuite, testLane } from "./adapter-suite.ts";
-import * as claudeProvider from "./claude.ts";
-import { claude } from "./claude.ts";
+import { claude, skillsReadRule } from "./claude.ts";
 import { grok } from "./grok.ts";
 
 adapterSuite(claude);
@@ -110,8 +109,8 @@ describe("claude launch", () => {
   });
 
   it("escapes rule pattern characters in the skills directory", () => {
-    expect(claudeProvider.skillsReadRule("/example/pstack/skills")).toBe("Read(//example/pstack/skills/**)");
-    expect(claudeProvider.skillsReadRule("/example/a*b[c]{d} (e)/skills")).toBe(
+    expect(skillsReadRule("/example/pstack/skills")).toBe("Read(//example/pstack/skills/**)");
+    expect(skillsReadRule("/example/a*b[c]{d} (e)/skills")).toBe(
       "Read(//example/a\\*b\\[c\\]\\{d\\} (e)/skills/**)"
     );
   });
@@ -124,7 +123,7 @@ describe("claude launch", () => {
     ["a Windows path", "C:\\example\\skills"],
   ] as const) {
     it(`adds no skills read rule for ${name}`, () => {
-      expect(claudeProvider.skillsReadRule(dir)).toBeNull();
+      expect(skillsReadRule(dir)).toBeNull();
     });
   }
 
