@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { access } from "../registry/contract.ts";
 import type { LaneRequest } from "../registry/index.ts";
 import { adapterSuite, testLane } from "./adapter-suite.ts";
-import { claude } from "./claude.ts";
+import { claude, skillsReadRule } from "./claude.ts";
 import { grok } from "./grok.ts";
 
 adapterSuite(claude);
@@ -23,6 +23,8 @@ const argv = (
 });
 const launchSettings = (args: readonly string[]): unknown =>
   JSON.parse(args[args.indexOf("--settings") + 1] ?? "");
+const skillsDir = resolve(import.meta.dir, "../../../..");
+const skillsRead = { allow: [`Read(/${skillsDir}/**)`] };
 const parse = (stdout: string, request: Partial<LaneRequest> = {}) =>
   claude.parse({ exitCode: 0, stdout, stderr: "", sidecar: null }, lane(request));
 
@@ -84,18 +86,46 @@ describe("claude launch", () => {
       allowUnsandboxedCommands: false,
       failIfUnavailable: true,
     };
-    expect(launchSettings(argv(writer))).toEqual({ sandbox });
+    expect(launchSettings(argv(writer))).toEqual({ sandbox, permissions: skillsRead });
     expect(launchSettings(argv(writer, "/repo/.git"))).toEqual({
       sandbox: { ...sandbox, filesystem: { denyWrite: ["/repo/.git"] } },
+      permissions: skillsRead,
     });
     expect(launchSettings(argv(writer, "/srv/my repo/.git"))).toEqual({
       sandbox: { ...sandbox, filesystem: { denyWrite: ["/srv/my repo/.git"] } },
+      permissions: skillsRead,
     });
 
     const reader = argv({}, "/repo/.git");
     expect(reader).toEqual(expect.arrayContaining(["--permission-mode", "plan"]));
     expect(reader).not.toContain("--settings");
   });
+
+  it("lets a Claude writer read the skills directory it launched from", () => {
+    expect(existsSync(join(skillsDir, "poteto-mode", "worker.md"))).toBe(true);
+    expect(skillsDir.startsWith("/")).toBe(true);
+    expect(launchSettings(argv({ mode: "isolated-write" }))).toMatchObject({ permissions: skillsRead });
+    expect(argv()).not.toContain("--settings");
+  });
+
+  it("escapes rule pattern characters in the skills directory", () => {
+    expect(skillsReadRule("/example/pstack/skills")).toBe("Read(//example/pstack/skills/**)");
+    expect(skillsReadRule("/example/a*b[c]{d} (e)/skills")).toBe(
+      "Read(//example/a\\*b\\[c\\]\\{d\\} (e)/skills/**)"
+    );
+  });
+
+  for (const [name, dir] of [
+    ["a question mark", "/example/why?/skills"],
+    ["a backslash", "/example/back\\slash/skills"],
+    ["a control character", "/example/new\nline/skills"],
+    ["a relative path", "example/skills"],
+    ["a Windows path", "C:\\example\\skills"],
+  ] as const) {
+    it(`adds no skills read rule for ${name}`, () => {
+      expect(skillsReadRule(dir)).toBeNull();
+    });
+  }
 
   it("asks run.ts for the shared git directory only for a writer", () => {
     expect(claude.launch.needsSharedGitDir(access("isolated-write"))).toBe(true);
@@ -155,6 +185,7 @@ describe("claude launch authentication", () => {
         failIfUnavailable: true,
         filesystem: { denyWrite: ["/repo/.git"] },
       },
+      permissions: skillsRead,
     });
   });
 

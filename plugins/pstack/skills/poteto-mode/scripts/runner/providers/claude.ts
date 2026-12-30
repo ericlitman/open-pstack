@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { adapter, isRevision, type Lane, type LaunchHostConfig, type ParseResult } from "../registry/contract.ts";
 import { type AccessMode, evidence } from "../types.ts";
 import {
@@ -26,6 +26,17 @@ function tools(mode: AccessMode): string {
     : "Read,Write,Edit,Grep,Glob,Bash";
 }
 
+// Claude permission rules have no literal form for `?`: `\?` and `[?]` both fail to match it.
+const CHARS_WITHOUT_LITERAL_RULE_FORM = /[?\\\u0000-\u001f\u007f]/;
+const RULE_PATTERN_CHARS = /[*[\]{}]/g;
+
+export function skillsReadRule(skillsDir: string): string | null {
+  if (!skillsDir.startsWith("/") || CHARS_WITHOUT_LITERAL_RULE_FORM.test(skillsDir)) return null;
+  return `Read(/${skillsDir.replace(RULE_PATTERN_CHARS, "\\$&")}/**)`;
+}
+
+const launchingSkillsReadRule = skillsReadRule(resolve(import.meta.dir, "../../../.."));
+
 // Writers run Bash without prompts inside the OS sandbox, which confines writes to the cwd and a
 // per-user temp directory. The model cannot opt a command out. When the sandbox is unavailable,
 // Claude still exits 0 but every Bash call fails with an `apply-seccomp:` or `bwrap:` line, which
@@ -44,9 +55,12 @@ function permissions(
     failIfUnavailable: true,
     ...(sharedGitDir === null ? {} : { filesystem: { denyWrite: [sharedGitDir] } }),
   };
+  const readSkills = sandbox === undefined || launchingSkillsReadRule === null
+    ? undefined
+    : { allow: [launchingSkillsReadRule] };
   const args = ["--permission-mode", mode === "read-only" ? "plan" : "acceptEdits"];
   if (sandbox !== undefined || Object.keys(settings).length > 0) {
-    args.push("--settings", JSON.stringify({ sandbox, ...settings }));
+    args.push("--settings", JSON.stringify({ sandbox, permissions: readSkills, ...settings }));
   }
   return args;
 }
